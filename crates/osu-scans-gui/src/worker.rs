@@ -185,7 +185,15 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
         &mut events,
     )?;
     let known = catalog.with_fallback(&read.local);
-    let result = pipeline::potential_top(api, &player, &scores, &known, &mut timings, &mut events)?;
+    let result = pipeline::potential_top(
+        api,
+        &player,
+        &read.scan.replays,
+        &scores,
+        &known,
+        &mut timings,
+        &mut events,
+    )?;
     proceed!();
     sink.send(Message::Saving);
     let mut scan = pipeline::saved(&job.source, job.include_all, &player, found, result);
@@ -293,16 +301,18 @@ fn refresh(
     let scores = find(scan, catalog, timings);
     let found = lost(scan, &scores, catalog);
     let known = catalog.with_fallback(local);
-    let result = match pipeline::potential_top(api, player, &scores, &known, timings, events) {
-        Ok(result) => result,
-        Err(error) if expired(&error) => return Err(error),
-        Err(error) => {
-            events(Event::Log(format!(
-                "could not rebuild the potential top: {error:#}"
-            )));
-            return Ok(None);
-        }
-    };
+    let result =
+        match pipeline::potential_top(api, player, &scan.replays, &scores, &known, timings, events)
+        {
+            Ok(result) => result,
+            Err(error) if expired(&error) => return Err(error),
+            Err(error) => {
+                events(Event::Log(format!(
+                    "could not rebuild the potential top: {error:#}"
+                )));
+                return Ok(None);
+            }
+        };
     let mut updated = pipeline::saved(&job.source, job.include_all, player, found, result);
     updated.coverage = pipeline::coverage(&scan.replays, player);
     updated.timeline = pipeline::history(

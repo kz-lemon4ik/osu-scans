@@ -357,6 +357,13 @@ fn a_scan_takes_ranked_maps_for_its_history_from_osu_db() {
 }
 
 #[test]
+fn a_loved_play_reaches_unranked_pp_through_osu_db() {
+    let saved = scanned_with_osu_db(7);
+    let potential = saved.potential.expect("the player has statistics");
+    assert_eq!(potential.extras.len(), 1);
+    assert!(saved.timeline.is_none());
+}
+#[test]
 fn a_scan_keeps_its_pp_history() {
     let _serial = serial();
     let root = tempfile::tempdir().unwrap();

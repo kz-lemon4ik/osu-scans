@@ -12,10 +12,11 @@ use osu_scans_app::pipeline::PotentialResult;
 use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
 use osu_scans_core::grade::Grade;
 use osu_scans_core::maps::MapStatus;
+use osu_scans_core::unranked_pp::Extra;
 use osu_scans_gui::avatar::{GUEST, render_avatar};
 use osu_scans_gui::share::upload::{LINK_OPENED, pictures_summary, progress_label};
-use osu_scans_gui::table::{Column, Tab, Table, when_short};
-use osu_scans_gui::view::{RowsModel, foot};
+use osu_scans_gui::table::{Column, Source, Tab, Table, when_short};
+use osu_scans_gui::view::{RowsModel, chips, foot};
 use osu_scans_gui::{LogEntry, MainWindow, State};
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{
@@ -369,6 +370,7 @@ fn weighted_row(place: usize, title: &str, pp: f64, lost: bool, status: MapStatu
         grade: Grade::SH,
         status,
         kept_pp: lost.then_some(pp - 14.0),
+        extra: None,
     }
 }
 
@@ -542,7 +544,7 @@ fn fake_scan(unicode: bool) -> SavedScan {
             lost_in_top: 2,
             rows,
             online,
-            unranked: None,
+            extras: Vec::new(),
         }),
     }
 }
@@ -567,6 +569,9 @@ impl Results {
         state.set_scan_date(when_short(scan.made_at, &TimeZone::UTC).into());
         state.set_tab(tab.index() as i32);
         state.set_foot(foot(&self.table.borrow(), tab));
+        state.set_chips(chips(&self.table.borrow(), tab));
+        state.set_has_top(self.table.borrow().has_top());
+        state.set_has_extras(self.table.borrow().has_extras());
         state.set_lost_count(self.table.borrow().rows(Tab::Lost).len() as i32);
         state.set_mods_width(osu_scans_gui::view::mods_width(
             self.table.borrow().rows(tab),
@@ -597,11 +602,163 @@ fn render_potential_snapshots() {
         });
     let state = window.global::<State>();
     state.set_show_results(true);
-    let scan = fake_scan(false);
+    let mut scan = fake_scan(false);
+    let top = scan.potential.as_mut().unwrap();
+    let base = top.rows[0].clone();
+    let lost_on = |pp: f64, title: &str, version: &str, status: MapStatus| PotentialRow {
+        pp,
+        lost: true,
+        title: title.into(),
+        version: version.into(),
+        status,
+        kept_pp: None,
+        ..base.clone()
+    };
+    top.extras = vec![
+        PotentialRow {
+            extra: Some(Extra::Loved),
+            lost: false,
+            weight: 0.0,
+            weighted: 0.0,
+            beatmap_id: 901,
+            ..lost_on(395.6, "Paper Lanterns", "Night Market", MapStatus::Loved)
+        },
+        PotentialRow {
+            extra: Some(Extra::Unranked),
+            lost: false,
+            weight: 0.0,
+            weighted: 0.0,
+            beatmap_id: 902,
+            ..lost_on(377.9, "Tidal Clockwork", "Undertow", MapStatus::Graveyard)
+        },
+    ];
     let results = Results::new(&scan);
     results.present(&state, &scan, Tab::Top);
-    draw(&surface, &dir.join("potential-ranked-narrow.png"));
-    draw_sized(&surface, WIDE, &dir.join("potential-ranked-wide.png"));
+    draw(&surface, &dir.join("top-lost-narrow.png"));
+    draw_sized(&surface, WIDE, &dir.join("top-lost-wide.png"));
+    results.table.borrow_mut().toggle(Tab::Top, Source::Loved);
+    results
+        .table
+        .borrow_mut()
+        .toggle(Tab::Top, Source::Unranked);
+    results.present(&state, &scan, Tab::Top);
+    draw(&surface, &dir.join("top-lost-loved-unranked-narrow.png"));
+    draw_sized(
+        &surface,
+        WIDE,
+        &dir.join("top-lost-loved-unranked-wide.png"),
+    );
+}
+
+#[test]
+#[ignore = "writes PNG snapshots to $OSU_SCANS_SNAPSHOTS"]
+fn render_unranked_snapshots() {
+    let dir = PathBuf::from(std::env::var("OSU_SCANS_SNAPSHOTS").expect("OSU_SCANS_SNAPSHOTS"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let surface = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Offscreen(surface.clone()))).unwrap();
+    let window = MainWindow::new().unwrap();
+    window.show().unwrap();
+    window
+        .window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: SCALE,
+        });
+    let state = window.global::<State>();
+    state.set_show_results(true);
+    let mut scan = fake_scan(false);
+    let top = scan.potential.as_mut().unwrap();
+    let base = top.rows[0].clone();
+    let row =
+        |place: usize, pp: f64, title: &str, version: &str, status: MapStatus, extra: Extra| {
+            let weight = 0.95_f64.powi(place as i32 - 1);
+            PotentialRow {
+                place,
+                pp,
+                weight,
+                weighted: pp * weight,
+                lost: false,
+                title: title.into(),
+                version: version.into(),
+                status,
+                kept_pp: None,
+                extra: Some(extra),
+                ..base.clone()
+            }
+        };
+    let loved = vec![
+        row(
+            12,
+            389.2,
+            "Paper Lanterns",
+            "Night Market",
+            MapStatus::Loved,
+            Extra::Loved,
+        ),
+        row(
+            31,
+            374.0,
+            "Glass Garden",
+            "Overgrown",
+            MapStatus::Loved,
+            Extra::Loved,
+        ),
+    ];
+    let unranked = vec![
+        row(
+            20,
+            380.4,
+            "Tidal Clockwork",
+            "Undertow",
+            MapStatus::Graveyard,
+            Extra::Unranked,
+        ),
+        row(
+            33,
+            373.1,
+            "Pocket Satellite",
+            "Orbit",
+            MapStatus::Pending,
+            Extra::Unranked,
+        ),
+    ];
+    let practice = vec![row(
+        9,
+        402.7,
+        "Morning Glow",
+        "Stamina Training",
+        MapStatus::Graveyard,
+        Extra::Practice,
+    )];
+    top.extras = [practice, loved, unranked]
+        .concat()
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| PotentialRow {
+            weight: 0.0,
+            weighted: 0.0,
+            beatmap_id: 800 + index as u32,
+            ..row
+        })
+        .collect();
+    top.extras.sort_by(|a, b| b.pp.total_cmp(&a.pp));
+    for (index, row) in top.extras.iter_mut().enumerate() {
+        row.place = index + 1;
+    }
+    let results = Results::new(&scan);
+    results.present(&state, &scan, Tab::UnrankedTop);
+    draw(&surface, &dir.join("unranked-top-narrow.png"));
+    draw_sized(&surface, WIDE, &dir.join("unranked-top-wide.png"));
+    results
+        .table
+        .borrow_mut()
+        .toggle(Tab::UnrankedTop, Source::Practice);
+    results.present(&state, &scan, Tab::UnrankedTop);
+    draw(&surface, &dir.join("unranked-top-practice-narrow.png"));
+    draw_sized(&surface, WIDE, &dir.join("unranked-top-practice-wide.png"));
+    results.present(&state, &scan, Tab::UnrankedPlays);
+    draw(&surface, &dir.join("unranked-plays-narrow.png"));
+    draw_sized(&surface, WIDE, &dir.join("unranked-plays-wide.png"));
 }
 
 #[test]
@@ -630,7 +787,7 @@ fn render_results_snapshots() {
     draw_sized(&surface, WIDE, &dir.join("10-results-lost-wide.png"));
 
     results.present(&state, &scan, Tab::Top);
-    draw(&surface, &dir.join("12-results-potential.png"));
+    draw(&surface, &dir.join("11-results-top.png"));
 
     results.present(&state, &scan, Tab::Lost);
     results.table.borrow_mut().sort(Tab::Lost, Column::Beatmap);
@@ -1066,7 +1223,7 @@ fn render_switch_snapshots() {
     state.set_feature(1);
     state.set_show_results(true);
     results.present(&state, &scan, Tab::Top);
-    draw_sized(&surface, LOGICAL, &dir.join("potential-foot-650.png"));
+    draw_sized(&surface, LOGICAL, &dir.join("top-foot-650.png"));
     results.present(&state, &scan, Tab::Lost);
 
     let many: Vec<slint::SharedString> = (0..14)

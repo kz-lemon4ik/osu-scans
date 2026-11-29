@@ -311,6 +311,7 @@ mod tests {
             grade: Grade::A,
             status: MapStatus::Ranked,
             kept_pp: None,
+            extra: None,
         }
     }
 
@@ -324,7 +325,7 @@ mod tests {
             lost_in_top: 3,
             rows,
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         }
     }
 

@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::Result;
 use jiff::tz::TimeZone;
 use osu_api::{ApiError, Credentials, Http, Picture, Server, UserKey};
+use osu_scans_app::combined::Sources;
 use osu_scans_app::login::{self as loopback, LoginError, PRIVACY_URL, TERMS_URL};
 use osu_scans_app::online::{Online, Player, USER_AGENT};
 use osu_scans_app::pipeline::{self, Source};
@@ -40,10 +41,10 @@ use crate::share::render::{
     PICTURES_VERSION, SUMMARY_SECTION, ShareImage, drawn_version, images_in,
 };
 use crate::share::upload::{self, Choices};
-use crate::table::{Column, Tab, Table, when, when_short};
+use crate::table::{Column, Source as PlaySource, Tab, Table, when, when_short};
 use crate::timeline_view::{coverage_note, first_label};
 use crate::update::{self, Outcome};
-use crate::view::{RowsModel, foot, milestone_info, milestone_text, mods_width, score_info};
+use crate::view::{RowsModel, chips, foot, milestone_info, milestone_text, mods_width, score_info};
 use crate::worker::{self, Job, Message, Sink};
 use crate::{APP_ID, LogEntry, MainWindow, Preview, State, choose_folder, show_path};
 
@@ -116,6 +117,7 @@ struct Session {
     table: Rc<RefCell<Table>>,
     rows: Rc<RowsModel>,
     tab: Cell<Tab>,
+    chosen_sources: Cell<Option<[Sources; 4]>>,
     query: RefCell<String>,
     entries: RefCell<Vec<history::ScanEntry>>,
     folder: RefCell<Option<PathBuf>>,
@@ -197,6 +199,19 @@ pub fn run() -> Result<()> {
     run_with(|_| {})
 }
 
+fn unranked_gain(table: &Table) -> String {
+    if !table.has_extras() {
+        return String::new();
+    }
+    table
+        .gain(Tab::UnrankedTop)
+        .map(|gain| {
+            let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
+            format!("{sign}{}", thousands(gain.abs()))
+        })
+        .unwrap_or_default()
+}
+
 impl Session {
     fn create(window: &MainWindow) -> Rc<Self> {
         let table = Rc::new(RefCell::new(Table::default()));
@@ -204,6 +219,7 @@ impl Session {
             rows: Rc::new(RowsModel::new(table.clone())),
             table,
             tab: Cell::new(Tab::Lost),
+            chosen_sources: Cell::new(None),
             query: RefCell::new(String::new()),
             entries: RefCell::new(Vec::new()),
             folder: RefCell::new(None),
@@ -716,6 +732,8 @@ impl Session {
         let session = self.clone();
         state.on_set_tab(move |index| session.show_tab(Tab::from_index(index)));
         let session = self.clone();
+        state.on_toggle_source(move |index| session.toggle_source(index));
+        let session = self.clone();
         state.on_sort_by(move |index| session.sort_by(Column::from_index(index)));
         let session = self.clone();
         state.on_search_changed(move |text| session.search_changed(&text));
@@ -1054,7 +1072,17 @@ impl Session {
     fn show_scan(&self, index: usize, folder: Option<PathBuf>, scan: &history::SavedScan) {
         let zone = TimeZone::system();
         let state = self.window.global::<State>();
-        let table = Table::from_scan(scan);
+        let mut table = Table::from_scan(scan);
+        if let Some(chosen) = self.chosen_sources.get() {
+            table.use_sources(chosen);
+        }
+        state.set_has_top(table.has_top());
+        state.set_has_extras(table.has_extras());
+        state.set_tile_unranked(unranked_gain(&table).into());
+        let tab = self.tab.get();
+        if (tab.unranked() && !table.has_extras()) || (tab == Tab::Top && !table.has_top()) {
+            self.tab.set(Tab::Lost);
+        }
         *self.table.borrow_mut() = table;
         *self.folder.borrow_mut() = folder;
         self.shown_player.set(Some(scan.player_id));
@@ -1909,6 +1937,20 @@ impl Session {
         }
     }
 
+    fn toggle_source(&self, index: i32) {
+        let Some(source) = PlaySource::from_index(index) else {
+            return;
+        };
+        let tab = self.tab.get();
+        self.table.borrow_mut().toggle(tab, source);
+        self.chosen_sources
+            .set(Some(self.table.borrow().all_sources()));
+        self.window
+            .global::<State>()
+            .set_tile_unranked(unranked_gain(&self.table.borrow()).into());
+        self.show_rows(tab);
+    }
+
     fn show_tab(&self, tab: Tab) {
         self.table.borrow_mut().clear_fresh();
         self.show_rows(tab);
@@ -1920,6 +1962,7 @@ impl Session {
         let state = self.window.global::<State>();
         state.set_tab(tab.index() as i32);
         state.set_foot(foot(&self.table.borrow(), tab));
+        state.set_chips(chips(&self.table.borrow(), tab));
         let lost = self.table.borrow().lost_total();
         state.set_lost_count(lost as i32);
         self.show_empty(tab);
@@ -1970,7 +2013,11 @@ impl Session {
                 "Tick a map status above to see its lost plays.".to_owned(),
             ),
             Tab::Lost => ("No lost plays", self.no_lost.borrow().clone()),
-            Tab::Top => (
+            Tab::UnrankedPlays => (
+                "Nothing is ticked",
+                "Tick a kind of plays above to see them.".to_owned(),
+            ),
+            Tab::Top | Tab::UnrankedTop => (
                 "No Potential Top",
                 "This scan was made without the online top.".to_owned(),
             ),
@@ -4479,6 +4526,79 @@ mod tests {
         (window, session, root)
     }
 
+    fn potential_scan() -> osu_scans_app::history::SavedScan {
+        let mut scan = saved_scan();
+        scan.potential = Some(PotentialResult {
+            current_pp: 1000.0,
+            potential_pp: 1000.0,
+            current_accuracy: 98.0,
+            potential_accuracy: 98.0,
+            global_rank: None,
+            lost_in_top: 0,
+            rows: Vec::new(),
+            online: Vec::new(),
+            extras: Vec::new(),
+        });
+        scan
+    }
+
+    fn extras_scan() -> osu_scans_app::history::SavedScan {
+        use osu_scans_app::rows::{Hits, PotentialRow};
+        use osu_scans_core::grade::Grade;
+        use osu_scans_core::maps::MapStatus;
+        use osu_scans_core::unranked_pp::Extra;
+
+        let row = |extra: Extra, beatmap_id: u32, pp: f64| PotentialRow {
+            place: 1,
+            pp,
+            weight: 0.0,
+            weighted: 0.0,
+            lost: false,
+            beatmap_id,
+            beatmapset_id: None,
+            artist: "A".into(),
+            title: format!("Map {beatmap_id}"),
+            version: "x".into(),
+            creator: "m".into(),
+            mods: String::new(),
+            accuracy: 97.0,
+            unix_time: 1_700_000_000,
+            played: "2023-11-14 22:13".into(),
+            hits: Hits {
+                n300: 100,
+                n100: 1,
+                n50: 0,
+                misses: 0,
+            },
+            score: 1_000_000,
+            grade: Grade::A,
+            status: if extra == Extra::Loved {
+                MapStatus::Loved
+            } else {
+                MapStatus::Graveyard
+            },
+            kept_pp: None,
+            extra: Some(extra),
+        };
+        let mut scan = saved_scan();
+        scan.potential = Some(PotentialResult {
+            current_pp: 1000.0,
+            potential_pp: 1000.0,
+            current_accuracy: 98.0,
+            potential_accuracy: 98.0,
+            global_rank: None,
+            lost_in_top: 0,
+            rows: Vec::new(),
+            online: Vec::new(),
+            extras: vec![
+                row(Extra::Practice, 8, 400.0),
+                row(Extra::Loved, 5, 300.0),
+                row(Extra::Unranked, 6, 250.0),
+            ],
+        });
+        scan
+    }
+
     fn small_timeline() -> osu_scans_app::timeline::SavedTimeline {
         use osu_scans_app::timeline::{SavedFirst, SavedSystem, SavedTimeline};
         use osu_scans_core::timeline::TimelinePoint;
@@ -5043,7 +5163,7 @@ mod tests {
                 lost_in_top: 0,
                 rows: Vec::new(),
                 online: Vec::new(),
-                unranked: None,
+                extras: Vec::new(),
             });
             scan
         };
@@ -5089,7 +5209,7 @@ mod tests {
             lost_in_top: 3,
             rows: Vec::new(),
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         session.show_scan(0, None, &scan);
         state.set_feature(1);
@@ -5874,6 +5994,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn toggled_sources_count_the_top_again_and_stay_for_the_next_scan() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        let scan = extras_scan();
+        let labels = |state: &State| {
+            let chips = state.get_chips();
+            (0..chips.row_count())
+                .map(|index| chips.row_data(index).unwrap())
+                .map(|chip| (chip.label.to_string(), chip.on))
+                .collect::<Vec<_>>()
+        };
+        session.show_scan(0, None, &scan);
+        assert!(state.get_has_extras());
+        assert_eq!(state.get_tile_unranked(), "+300");
+        state.invoke_set_tab(2);
+        assert_eq!(state.get_tab(), 2);
+        assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 1);
+        assert_eq!(
+            labels(&state),
+            [
+                ("Loved".to_owned(), true),
+                ("Unranked".to_owned(), false),
+                ("Practice".to_owned(), false),
+            ]
+        );
+        state.invoke_toggle_source(4);
+        assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
+        assert_eq!(state.get_tile_unranked(), "+685");
+        assert!(labels(&state)[2].1);
+        session.show_scan(0, None, &scan);
+        assert_eq!(state.get_tab(), 2);
+        assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
+        session.show_scan(0, None, &saved_scan());
+        assert!(!state.get_has_extras());
+        assert_eq!(state.get_tile_unranked(), "");
+        assert_eq!(state.get_tab(), 0);
+        assert_eq!(state.get_chips().row_count(), 0);
+        session.show_scan(0, None, &scan);
+        assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
+    }
+
     fn scan_ends(session: &std::rc::Rc<Session>, folder: &Path) {
         session.handle(Message::Finished(Box::new(Finished {
             scan: saved_scan(),
@@ -6045,7 +6207,7 @@ mod tests {
         let folder = scan_folder(root.path(), true);
         state.set_feature(4);
         session.show_tab(Tab::Top);
-        session.show_scan(0, Some(folder), &saved_scan());
+        session.show_scan(0, Some(folder), &potential_scan());
         assert_eq!(state.get_feature(), 4);
         assert_eq!(state.get_tab(), Tab::Top.index() as i32);
     }
@@ -6434,6 +6596,7 @@ mod tests {
             grade: Grade::S,
             status: MapStatus::Ranked,
             kept_pp: Some(150.0),
+            extra: None,
         };
         let mut scan = saved_scan();
         scan.lost = vec![row("a.osr", 11, 321.5), row("b.osr", 12, 200.0)];
@@ -6446,7 +6609,7 @@ mod tests {
             lost_in_top: 2,
             rows: vec![place(321.5, 11), place(200.0, 12)],
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         scan
     }
@@ -6840,7 +7003,7 @@ mod tests {
             lost_in_top: 3,
             rows: Vec::new(),
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         let folder = history::save(root, &scan).unwrap();
         session.handle(Message::Finished(Box::new(Finished {

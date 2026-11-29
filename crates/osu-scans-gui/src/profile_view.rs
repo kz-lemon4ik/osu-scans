@@ -342,7 +342,7 @@ mod tests {
                 lost_in_top: 0,
                 rows: Vec::new(),
                 online: rows,
-                unranked: None,
+                extras: Vec::new(),
             }),
         }
     }

@@ -201,6 +201,7 @@ fn weighted(place: usize) -> PotentialRow {
         grade: GRADES[(place + 3) % GRADES.len()].0,
         status: MapStatus::Ranked,
         kept_pp: None,
+        extra: None,
     }
 }
 
@@ -408,7 +409,7 @@ fn synthetic_scan() -> SavedScan {
             lost_in_top: 1,
             rows: (1..=12).map(weighted).collect(),
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         }),
     }
 }

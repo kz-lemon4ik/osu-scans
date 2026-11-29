@@ -3,33 +3,127 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use osu_scans_app::combined::{Sources, combined};
 use osu_scans_app::history::SavedScan;
 use osu_scans_app::pipeline::PotentialResult;
-use osu_scans_app::rows::{Hits, PotentialRow, thousands};
+use osu_scans_app::rows::{Hits, LostRow, PotentialRow, thousands};
 use osu_scans_core::grade::Grade;
 use osu_scans_core::maps::MapStatus;
+use osu_scans_core::unranked_pp::Extra;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Lost,
     Top,
+    UnrankedTop,
+    UnrankedPlays,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 2] = [Tab::Lost, Tab::Top];
+    pub const ALL: [Tab; 4] = [Tab::Lost, Tab::Top, Tab::UnrankedTop, Tab::UnrankedPlays];
 
     pub fn index(self) -> usize {
         match self {
             Tab::Lost => 0,
             Tab::Top => 1,
+            Tab::UnrankedTop => 2,
+            Tab::UnrankedPlays => 3,
         }
     }
 
     pub fn from_index(index: i32) -> Tab {
         match index {
             1 => Tab::Top,
+            2 => Tab::UnrankedTop,
+            3 => Tab::UnrankedPlays,
             _ => Tab::Lost,
         }
+    }
+
+    pub fn unranked(self) -> bool {
+        matches!(self, Tab::UnrankedTop | Tab::UnrankedPlays)
+    }
+
+    fn counts_a_top(self) -> bool {
+        matches!(self, Tab::Top | Tab::UnrankedTop)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Ranked,
+    Lost,
+    Loved,
+    Unranked,
+    Practice,
+}
+
+impl Source {
+    pub const ALL: [Source; 5] = [
+        Source::Ranked,
+        Source::Lost,
+        Source::Loved,
+        Source::Unranked,
+        Source::Practice,
+    ];
+
+    pub fn index(self) -> i32 {
+        match self {
+            Source::Ranked => 0,
+            Source::Lost => 1,
+            Source::Loved => 2,
+            Source::Unranked => 3,
+            Source::Practice => 4,
+        }
+    }
+
+    pub fn from_index(index: i32) -> Option<Source> {
+        Source::ALL
+            .into_iter()
+            .find(|source| source.index() == index)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Source::Ranked => "Ranked",
+            Source::Lost => "Lost",
+            Source::Loved => "Loved",
+            Source::Unranked => "Unranked",
+            Source::Practice => "Practice",
+        }
+    }
+
+    pub fn about(self) -> (&'static str, &'static str) {
+        match self {
+            Source::Practice => (
+                "What are practice plays?",
+                "Plays on unranked maps made for training: their difficulty names say practice, training, warm-up, stamina, tapping or test.",
+            ),
+            _ => ("", ""),
+        }
+    }
+
+    fn extra(self) -> Option<Extra> {
+        match self {
+            Source::Loved => Some(Extra::Loved),
+            Source::Unranked => Some(Extra::Unranked),
+            Source::Practice => Some(Extra::Practice),
+            Source::Ranked | Source::Lost => None,
+        }
+    }
+
+    fn flag(self, sources: &mut Sources) -> &mut bool {
+        match self {
+            Source::Ranked => &mut sources.ranked,
+            Source::Lost => &mut sources.lost,
+            Source::Loved => &mut sources.loved,
+            Source::Unranked => &mut sources.unranked,
+            Source::Practice => &mut sources.practice,
+        }
+    }
+
+    pub fn on(self, mut sources: Sources) -> bool {
+        *self.flag(&mut sources)
     }
 }
 
@@ -107,6 +201,7 @@ pub struct Item {
     pub date: String,
     pub date_short: String,
     pub status: Option<MapStatus>,
+    pub extra: Option<Extra>,
     pub beatmap_id: Option<u32>,
     pub beatmapset_id: Option<u32>,
     pub detail: Detail,
@@ -194,6 +289,7 @@ impl Item {
             date,
             date_short,
             status,
+            extra: None,
             beatmap_id,
             beatmapset_id: None,
             detail,
@@ -254,9 +350,18 @@ struct TabRows {
 
 #[derive(Clone, Debug, Default)]
 pub struct Table {
-    tabs: [TabRows; 2],
+    tabs: [TabRows; 4],
     lost_pool: Vec<Item>,
     statuses: Statuses,
+    counted: Option<Counted>,
+    sources: [Sources; 4],
+}
+
+#[derive(Clone, Debug)]
+struct Counted {
+    potential: PotentialResult,
+    lost: Vec<LostRow>,
+    zone: TimeZone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,12 +523,119 @@ impl Table {
         };
         table.rebuild_lost();
         if let Some(potential) = &scan.potential {
-            table.tabs[Tab::Top.index()] = potential_tab(zone, potential);
+            table.counted = Some(Counted {
+                potential: potential.clone(),
+                lost: scan.lost.clone(),
+                zone: zone.clone(),
+            });
+            table.sources[Tab::Top.index()] = Sources {
+                ranked: true,
+                lost: true,
+                ..Sources::default()
+            };
+            table.sources[Tab::UnrankedTop.index()] = Sources {
+                ranked: true,
+                loved: true,
+                ..Sources::default()
+            };
+            table.sources[Tab::UnrankedPlays.index()] = Sources {
+                loved: true,
+                unranked: true,
+                practice: true,
+                ..Sources::default()
+            };
+            for tab in [Tab::Top, Tab::UnrankedTop, Tab::UnrankedPlays] {
+                table.recount(tab);
+            }
         }
         for tab in Tab::ALL {
             table.apply(tab, Column::Pp, true);
         }
         table
+    }
+
+    pub fn has_top(&self) -> bool {
+        self.counted.is_some()
+    }
+
+    pub fn has_extras(&self) -> bool {
+        self.counted
+            .as_ref()
+            .is_some_and(|counted| !counted.potential.extras.is_empty())
+    }
+
+    pub fn sources(&self, tab: Tab) -> Sources {
+        self.sources[tab.index()]
+    }
+
+    pub fn offers(&self, tab: Tab, source: Source) -> bool {
+        let Some(counted) = &self.counted else {
+            return false;
+        };
+        match source {
+            Source::Ranked => tab.counts_a_top() && !counted.potential.online.is_empty(),
+            Source::Lost => {
+                tab.counts_a_top() && counted.lost.iter().any(|row| row.status.gives_pp())
+            }
+            _ => {
+                tab != Tab::Lost
+                    && counted
+                        .potential
+                        .extras
+                        .iter()
+                        .any(|row| row.extra == source.extra())
+            }
+        }
+    }
+
+    pub fn toggle(&mut self, tab: Tab, source: Source) {
+        if !self.offers(tab, source) {
+            return;
+        }
+        let flag = source.flag(&mut self.sources[tab.index()]);
+        *flag = !*flag;
+        self.recount(tab);
+    }
+
+    pub fn all_sources(&self) -> [Sources; 4] {
+        self.sources
+    }
+
+    pub fn use_sources(&mut self, sources: [Sources; 4]) {
+        if self.counted.is_none() {
+            return;
+        }
+        for tab in [Tab::Top, Tab::UnrankedTop, Tab::UnrankedPlays] {
+            self.sources[tab.index()] = sources[tab.index()];
+            self.recount(tab);
+        }
+    }
+
+    pub fn gain(&self, tab: Tab) -> Option<f64> {
+        let counted = self.counted.as_ref()?;
+        tab.counts_a_top().then(|| {
+            combined(&counted.potential, &counted.lost, self.sources[tab.index()]).pp
+                - counted.potential.current_pp
+        })
+    }
+
+    fn recount(&mut self, tab: Tab) {
+        let rows = {
+            let Some(counted) = &self.counted else {
+                return;
+            };
+            let sources = self.sources[tab.index()];
+            match tab {
+                Tab::Top | Tab::UnrankedTop => counted_tab(counted, sources),
+                Tab::UnrankedPlays => plays_tab(counted, sources),
+                Tab::Lost => return,
+            }
+        };
+        let sort = self.tabs[tab.index()].sort;
+        self.tabs[tab.index()] = rows;
+        if let Some((column, descending)) = sort {
+            self.apply(tab, column, descending);
+        }
     }
 
     pub fn pick(&mut self, statuses: Statuses) {
@@ -679,7 +891,7 @@ fn weighted_items(zone: &TimeZone, rows: &[PotentialRow]) -> Vec<Item> {
                 row.pp,
                 row.unix_time,
                 Some(row.status),
-                Some(row.beatmap_id),
+                (row.beatmap_id != 0).then_some(row.beatmap_id),
                 Detail::Weighted {
                     place: row.place,
                     weight: row.weight,
@@ -690,55 +902,66 @@ fn weighted_items(zone: &TimeZone, rows: &[PotentialRow]) -> Vec<Item> {
             );
             item.kept_pp = row.kept_pp;
             item.beatmapset_id = row.beatmapset_id;
+            item.extra = row.extra;
             item
         })
         .collect()
 }
 
-struct Top<'a> {
-    pp: f64,
-    accuracy: f64,
-    lost_in_top: usize,
-    rows: &'a [PotentialRow],
-}
-
-fn potential_tab(zone: &TimeZone, potential: &PotentialResult) -> TabRows {
-    top_tab(
-        zone,
-        potential,
-        Top {
-            pp: potential.potential_pp,
-            accuracy: potential.potential_accuracy,
-            lost_in_top: potential.lost_in_top,
-            rows: &potential.rows,
-        },
-    )
-}
-
-fn top_tab(zone: &TimeZone, potential: &PotentialResult, top: Top<'_>) -> TabRows {
-    let items = weighted_items(zone, top.rows);
+fn counted_tab(counted: &Counted, sources: Sources) -> TabRows {
+    let potential = &counted.potential;
+    let top = combined(potential, &counted.lost, sources);
     let gain = top.pp - potential.current_pp;
-    let footer = vec![
-        pair("Now", format!("{} pp", thousands(potential.current_pp))),
-        pair("With lost plays", format!("{} pp", thousands(top.pp))),
-        pair("Gain", signed_pp(gain)),
-        pair(
-            "Accuracy",
-            format!("{:.2}% → {:.2}%", potential.current_accuracy, top.accuracy),
-        ),
-        pair("Lost plays in your top", top.lost_in_top.to_string()),
-    ];
-    let tones = vec![
-        0,
-        0,
-        tone(0.0, gain, 1),
-        tone(potential.current_accuracy, top.accuracy, 2),
-        -1,
-    ];
+    let accuracy = if top.rows.is_empty() {
+        potential.current_accuracy
+    } else {
+        top.accuracy
+    };
     TabRows {
-        items,
-        footer,
-        tones,
+        items: weighted_items(&counted.zone, &top.rows),
+        footer: vec![
+            pair("Now", format!("{} pp", thousands(potential.current_pp))),
+            pair("With these plays", format!("{} pp", thousands(top.pp))),
+            pair("Gain", signed_pp(gain)),
+            pair(
+                "Accuracy",
+                format!("{:.2}% → {accuracy:.2}%", potential.current_accuracy),
+            ),
+            pair("New in your top", top.added.to_string()),
+        ],
+        tones: vec![
+            0,
+            0,
+            tone(0.0, gain, 1),
+            tone(potential.current_accuracy, accuracy, 2),
+            0,
+        ],
+        sort: None,
+    }
+}
+
+fn plays_tab(counted: &Counted, sources: Sources) -> TabRows {
+    let rows: Vec<PotentialRow> = counted
+        .potential
+        .extras
+        .iter()
+        .filter(|row| row.extra.is_some_and(|extra| sources.has(extra)))
+        .enumerate()
+        .map(|(index, row)| PotentialRow {
+            place: index + 1,
+            weight: 0.0,
+            weighted: 0.0,
+            ..row.clone()
+        })
+        .collect();
+    let best = rows.iter().map(|row| row.pp).fold(0.0, f64::max);
+    TabRows {
+        footer: vec![
+            pair("Plays", thousands(rows.len() as f64)),
+            pair("Best", format!("{} pp", thousands(best))),
+        ],
+        tones: Vec::new(),
+        items: weighted_items(&counted.zone, &rows),
         sort: None,
     }
 }
@@ -786,10 +1009,11 @@ mod tests {
     use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
     use osu_scans_core::grade::Grade;
     use osu_scans_core::maps::MapStatus;
+    use osu_scans_core::unranked_pp::Extra;
 
     use super::{
-        Column, Statuses, Tab, Table, anchor_index, lost_items, signed_pp, tone, when, when_day,
-        when_short,
+        Column, Source, Statuses, Tab, Table, anchor_index, lost_items, signed_pp, tone, when,
+        when_day, when_short,
     };
 
     const SEPTEMBER_2024: i64 = 1_725_406_740;
@@ -1100,6 +1324,7 @@ mod tests {
             grade: Grade::A,
             status: MapStatus::Loved,
             kept_pp: lost.then_some(10.0),
+            extra: None,
         }
     }
 
@@ -1208,22 +1433,39 @@ mod tests {
         );
     }
 
-    #[test]
-    fn footers_match_the_saved_scan() {
+    fn extra(place: usize, beatmap_id: u32, pp: f64, kind: Extra) -> PotentialRow {
+        PotentialRow {
+            beatmap_id,
+            weight: 0.0,
+            weighted: 0.0,
+            extra: Some(kind),
+            status: if kind == Extra::Loved {
+                MapStatus::Loved
+            } else {
+                MapStatus::Graveyard
+            },
+            ..weighted(place, pp, false)
+        }
+    }
+
+    fn counted_table() -> Table {
         let potential = PotentialResult {
             current_pp: 8557.4,
-            potential_pp: 8668.1,
+            potential_pp: 8842.4,
             current_accuracy: 98.38,
-            potential_accuracy: 97.95,
+            potential_accuracy: 98.78,
             global_rank: Some(14_856),
-            lost_in_top: 2,
-            rows: vec![weighted(1, 400.0, true), weighted(2, 380.0, false)],
+            lost_in_top: 1,
+            rows: Vec::new(),
             online: vec![online(1, 380.0)],
-            unranked: None,
+            extras: vec![
+                extra(1, 10, 500.0, Extra::Practice),
+                extra(2, 9, 390.0, Extra::Loved),
+            ],
         };
         let mut loved = lost(100.0, 99.0, "C", "z", "");
         loved.status = MapStatus::Loved;
-        let table = Table::in_zone(
+        Table::in_zone(
             &scan(
                 vec![
                     lost(300.0, 280.0, "A", "x", ""),
@@ -1233,7 +1475,19 @@ mod tests {
                 Some(potential),
             ),
             &TimeZone::UTC,
-        );
+        )
+    }
+
+    fn footer(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_tops_count_their_starting_plays() {
+        let table = counted_table();
         assert_eq!(
             table.footer(Tab::Lost),
             [
@@ -1246,15 +1500,117 @@ mod tests {
             table.footer(Tab::Top),
             [
                 ("Now".to_owned(), "8,557 pp".to_owned()),
-                ("With lost plays".to_owned(), "8,668 pp".to_owned()),
-                ("Gain".to_owned(), "+110.7 pp".to_owned()),
-                ("Accuracy".to_owned(), "98.38% → 97.95%".to_owned()),
-                ("Lost plays in your top".to_owned(), "2".to_owned()),
+                ("With these plays".to_owned(), "8,842 pp".to_owned()),
+                ("Gain".to_owned(), "+285.0 pp".to_owned()),
+                ("Accuracy".to_owned(), "98.38% → 98.78%".to_owned()),
+                ("New in your top".to_owned(), "1".to_owned()),
+            ]
+        );
+        assert_eq!(table.footer_tones(Tab::Top), [0, 0, 1, 1, 0]);
+        assert_eq!(
+            table.footer(Tab::UnrankedTop),
+            [
+                ("Now".to_owned(), "8,557 pp".to_owned()),
+                ("With these plays".to_owned(), "8,928 pp".to_owned()),
+                ("Gain".to_owned(), "+371.0 pp".to_owned()),
+                ("Accuracy".to_owned(), "98.38% → 99.00%".to_owned()),
+                ("New in your top".to_owned(), "1".to_owned()),
             ]
         );
         assert_eq!(table.rows(Tab::Top).len(), 2);
-        assert_eq!(table.footer_tones(Tab::Top), [0, 0, 1, -1, -1]);
-        assert_eq!(table.footer_tones(Tab::Lost), [0, 0, 0]);
+        assert!(
+            table
+                .gain(Tab::UnrankedTop)
+                .is_some_and(|gain| (gain - 371.0).abs() < 1e-9)
+        );
+        assert_eq!(table.gain(Tab::UnrankedPlays), None);
+    }
+
+    #[test]
+    fn toggling_a_source_counts_the_top_again_and_keeps_the_sorting() {
+        let mut table = counted_table();
+        table.apply(Tab::Top, Column::Pp, false);
+        table.toggle(Tab::Top, Source::Lost);
+        assert!(!Source::Lost.on(table.sources(Tab::Top)));
+        assert_eq!(table.footer(Tab::Top)[2].1, "+0.0 pp");
+        assert_eq!(table.rows(Tab::Top).len(), 1);
+        table.toggle(Tab::Top, Source::Practice);
+        assert_eq!(
+            table
+                .rows(Tab::Top)
+                .iter()
+                .map(|item| (item.pp, item.extra))
+                .collect::<Vec<_>>(),
+            [(380.0, None), (500.0, Some(Extra::Practice))]
+        );
+        assert_eq!(table.sorting(Tab::Top), (Column::Pp, false));
+        table.toggle(Tab::Top, Source::Ranked);
+        assert_eq!(table.footer(Tab::Top)[1].1, "500 pp");
+    }
+
+    #[test]
+    fn a_source_with_nothing_in_it_is_not_offered() {
+        let table = counted_table();
+        assert!(table.offers(Tab::Top, Source::Ranked));
+        assert!(table.offers(Tab::Top, Source::Lost));
+        assert!(table.offers(Tab::UnrankedTop, Source::Loved));
+        assert!(!table.offers(Tab::UnrankedTop, Source::Unranked));
+        assert!(!table.offers(Tab::UnrankedPlays, Source::Ranked));
+        assert!(!table.offers(Tab::UnrankedPlays, Source::Lost));
+        assert!(!table.offers(Tab::Lost, Source::Loved));
+        let mut table = table;
+        table.toggle(Tab::UnrankedTop, Source::Unranked);
+        assert!(!Source::Unranked.on(table.sources(Tab::UnrankedTop)));
+    }
+
+    #[test]
+    fn the_plays_tab_lists_the_chosen_kinds_best_first() {
+        let mut table = counted_table();
+        assert!(table.has_extras());
+        assert_eq!(
+            table
+                .rows(Tab::UnrankedPlays)
+                .iter()
+                .map(|item| (item.pp, item.extra))
+                .collect::<Vec<_>>(),
+            [(500.0, Some(Extra::Practice)), (390.0, Some(Extra::Loved))]
+        );
+        assert_eq!(
+            table.footer(Tab::UnrankedPlays),
+            footer(&[("Plays", "2"), ("Best", "500 pp")])
+        );
+        table.toggle(Tab::UnrankedPlays, Source::Practice);
+        assert_eq!(table.rows(Tab::UnrankedPlays).len(), 1);
+        assert_eq!(table.footer(Tab::UnrankedPlays)[1].1, "390 pp");
+    }
+
+    #[test]
+    fn an_uncounted_map_without_an_id_has_no_link() {
+        let potential = PotentialResult {
+            current_pp: 8_000.0,
+            potential_pp: 8_000.0,
+            current_accuracy: 98.0,
+            potential_accuracy: 98.0,
+            global_rank: None,
+            lost_in_top: 0,
+            rows: Vec::new(),
+            online: Vec::new(),
+            extras: vec![extra(1, 0, 300.0, Extra::Unranked)],
+        };
+        let table = Table::in_zone(
+            &scan(vec![lost(300.0, 280.0, "A", "x", "")], Some(potential)),
+            &TimeZone::UTC,
+        );
+        assert_eq!(table.rows(Tab::UnrankedPlays)[0].beatmap_id, None);
+    }
+
+    #[test]
+    fn a_scan_without_uncounted_plays_has_no_unranked_pp() {
+        let table = table(vec![lost(300.0, 280.0, "A", "x", "")]);
+        assert!(!table.has_extras());
+        assert!(!table.has_top());
+        assert!(table.rows(Tab::UnrankedPlays).is_empty());
+        assert!(table.rows(Tab::Top).is_empty());
     }
 
     #[test]

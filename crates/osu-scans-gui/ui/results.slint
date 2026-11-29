@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { T } from "theme.slint";
-import { State, ScoreRow, FootItem } from "state.slint";
+import { State, ScoreRow, FootItem, SourceChip } from "state.slint";
 import { EmptyState, IconButton, KeyFocus, LabeledTick, Segments, TipArea, HintArea } from "widgets.slint";
 import { GradeArt, StatusMark } from "marks.slint";
 
@@ -64,7 +64,9 @@ component DetailLine inherits Rectangle {
     property <length> link-w: root.item.link != "" ? lprobe.preferred-width : 0px;
     property <string> replay-text: root.item.replay == 4 ? "replay" : root.item.replay == 3 ? "replay uploading" : "";
     property <length> rchip-w: root.replay-text != "" ? rprobe.preferred-width + 12px : 0px;
-    property <length> chip-part: root.rchip-w > 0px ? root.rchip-w + root.gap : 0px;
+    property <length> pchip-w: root.item.practice ? pprobe.preferred-width + 12px : 0px;
+    property <length> practice-part: root.pchip-w > 0px ? root.pchip-w + root.gap : 0px;
+    property <length> chip-part: (root.rchip-w > 0px ? root.rchip-w + root.gap : 0px) + root.practice-part;
     property <length> v-pref: min(ver.preferred-width, 260px);
     property <length> v-min: min(root.v-pref, 80px);
     property <length> m-pref: root.item.creator != "" ? map.preferred-width : 0px;
@@ -139,8 +141,31 @@ component DetailLine inherits Rectangle {
             root.copy();
         }
     }
-    if root.show-link: Rectangle {
+    if root.item.practice: Rectangle {
+        accessible-role: text;
+        accessible-label: "practice play";
         x: root.end-x + root.gap;
+        y: 0px;
+        width: root.pchip-w;
+        height: 16px;
+        border-radius: 4px;
+        background: T.btn;
+        Text {
+            accessible-role: none;
+            text: "practice";
+            color: T.k2;
+            font-size: T.text-micro;
+            font-weight: 600;
+        }
+    }
+    pprobe := Text {
+        visible: false;
+        text: "practice";
+        font-size: T.text-micro;
+        font-weight: 600;
+    }
+    if root.show-link: Rectangle {
+        x: root.end-x + root.gap + root.practice-part;
         width: root.link-w;
         height: root.height;
         bid := Text {
@@ -179,7 +204,7 @@ component DetailLine inherits Rectangle {
         font-weight: 600;
     }
     if root.replay-text != "": Rectangle {
-        x: root.end-x + root.gap + root.link-part;
+        x: root.end-x + root.gap + root.practice-part + root.link-part;
         y: 0px;
         width: root.rchip-w;
         height: 16px;
@@ -423,6 +448,126 @@ component RowView inherits Rectangle {
         background: ta.pressed ? #00000026 : ta.has-hover ? #ffffff0a : #ffffff00;
         border-radius: 8px;
         animate background { duration: 120ms; }
+    }
+}
+
+component SourceToggle inherits Rectangle {
+    in property <SourceChip> chip;
+    callback clicked;
+    height: 30px;
+    width: row.preferred-width + 16px;
+    border-radius: 7px;
+    background: ta.pressed ? #00000026 : ta.has-hover ? #ffffff0a : #ffffff00;
+    animate background { duration: 120ms; }
+    KeyFocus {
+        radius: 7px;
+        press => {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        x: 8px;
+        spacing: 8px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                border-width: 2px;
+                border-color: root.chip.on ? T.acc : T.togb;
+                background: root.chip.on ? T.acc : T.field;
+                animate background, border-color { duration: 150ms; }
+                if root.chip.on: Image {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 11px;
+                    height: 11px;
+                    source: @image-url("../assets/i-check.svg");
+                    colorize: T.ink;
+                    image-fit: contain;
+                }
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: root.chip.label;
+            color: root.chip.on || ta.has-hover ? #ffffff : T.meta;
+            font-size: T.text-meta;
+            font-weight: 500;
+            vertical-alignment: center;
+            animate color { duration: 120ms; }
+        }
+    }
+    ta := TouchArea {
+        accessible-role: checkbox;
+        accessible-label: root.chip.label;
+        accessible-checkable: true;
+        accessible-checked: root.chip.on;
+        accessible-action-default => {
+            root.clicked();
+        }
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SourceHint inherits Rectangle {
+    in property <SourceChip> chip;
+    width: 18px;
+    height: 30px;
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        source: @image-url("../assets/i-circle-help.svg");
+        colorize: hint.has-hover ? T.lbl : T.meta;
+        image-fit: contain;
+    }
+    hint := HintArea {
+        accessible-role: image;
+        accessible-label: root.chip.about;
+        accessible-description: root.chip.tip;
+        tip: root.chip.tip;
+        anchor: parent.absolute-position;
+        anchor-height: parent.height;
+    }
+}
+
+component SourceBar inherits Rectangle {
+    height: 42px;
+    border-radius: 10px;
+    background: T.row;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 7px;
+        spacing: 2px;
+        alignment: start;
+        Text {
+            text: "Count:";
+            color: T.meta;
+            font-size: T.text-meta;
+            vertical-alignment: center;
+        }
+        for chip in State.chips: HorizontalLayout {
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                SourceToggle {
+                    chip: chip;
+                    clicked => {
+                        State.toggle-source(chip.index);
+                    }
+                }
+            }
+            if chip.tip != "": SourceHint {
+                chip: chip;
+            }
+        }
     }
 }
 
@@ -933,6 +1078,7 @@ export component ResultsPanel inherits Rectangle {
     property <int> kinds: (State.lost-ranked > 0 ? 1 : 0) + (State.lost-loved > 0 ? 1 : 0) + (State.lost-unranked > 0 ? 1 : 0);
     property <bool> tight: true;
     property <bool> split-foot: root.table-width < 860px && State.foot.length > 3;
+    property <bool> picker: State.chips.length > 0;
     property <int> jump: State.jump-serial;
     property <length> mods: State.mods-col;
     property <length> table-width: 600px;
@@ -1045,18 +1191,26 @@ export component ResultsPanel inherits Rectangle {
                     height: 38px;
                     spacing: 16px;
                     Text {
-                        text: "Lost scores";
+                        text: State.tab < 2 ? "Lost scores" : "Unranked PP";
                         color: #ffffff;
                         font-size: T.text-panel;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
-                    Segments {
+                    if State.tab < 2 && State.has-top: Segments {
                         options: State.tab-labels;
                         current: State.tab;
                         group: "Lost scores";
                         picked(index) => {
                             State.set-tab(index);
+                        }
+                    }
+                    if State.tab >= 2: Segments {
+                        options: ["Potential Top", "All plays"];
+                        current: State.tab - 2;
+                        group: "Unranked PP";
+                        picked(index) => {
+                            State.set-tab(index + 2);
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -1094,6 +1248,16 @@ export component ResultsPanel inherits Rectangle {
                     toggled(on) => {
                         State.pick-status(2, on);
                     }
+                }
+            }
+            if root.picker: Rectangle {
+                height: 52px;
+                min-width: 0px;
+                preferred-width: 0px;
+                SourceBar {
+                    x: 0px;
+                    y: 10px;
+                    width: root.table-width;
                 }
             }
         }

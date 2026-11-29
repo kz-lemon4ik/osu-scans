@@ -31,6 +31,7 @@ export struct ScoreRow {
     sub-red: string,
     pp-tip: string,
     lost: bool,
+    practice: bool,
     fresh: bool,
     status-icon: int,
     status-tip: string,
@@ -60,6 +61,14 @@ export struct ScoreInfo {
     status-tip: string,
     beatmap-id: int,
     page: string,
+}
+
+export struct SourceChip {
+    index: int,
+    label: string,
+    on: bool,
+    about: string,
+    tip: string,
 }
 
 export struct FootItem {
@@ -200,6 +209,11 @@ export global State {
     in-out property <string> tile-spark;
     in-out property <string> tile-spark-caption;
     in-out property <bool> log-open;
+    in-out property <bool> has-top;
+    in-out property <bool> has-extras;
+    in-out property <string> tile-unranked;
+    in-out property <[SourceChip]> chips;
+    callback toggle-source(int);
     callback see-history();
     callback see-pictures();
     callback chart-hover(float);

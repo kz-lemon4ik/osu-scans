@@ -49,7 +49,7 @@ mod tests {
 
     use super::{
         BarItem, ChartMedal, FootItem, KpiItem, LogEntry, MainWindow, ModPill, Preview, ScoreInfo,
-        ScoreRow, ShareMilestoneLane, ShareMilestonePlay, State, choose_folder,
+        ScoreRow, ShareMilestoneLane, ShareMilestonePlay, SourceChip, State, choose_folder,
     };
 
     fn click_start_scan(window: &MainWindow) {
@@ -150,6 +150,7 @@ mod tests {
         settle();
         activate(&window, "Milestones");
         activate(&window, "Lost scores");
+        activate(&window, "Unranked PP");
         assert_eq!(*calls.borrow(), ["see-history", "see-full-results"]);
 
         window.window().set_size(LogicalSize::new(1400.0, 800.0));
@@ -402,23 +403,48 @@ mod tests {
     }
 
     #[test]
-    fn the_table_has_lost_plays_and_potential_top_and_the_pictures_panel_has_no_tabs() {
+    fn the_table_has_the_tabs_of_its_section_and_the_pictures_panel_none() {
         let window = images_window(650.0, &["Lost Scores"]);
-        let views = || {
-            let mut views: Vec<_> = ["Lost scores: Lost plays", "Lost scores: Potential Top"]
+        let state = window.global::<State>();
+        state.set_has_top(true);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
+        let views = |window: &MainWindow, labels: [&str; 2]| {
+            let mut views: Vec<_> = labels
                 .iter()
-                .filter_map(|label| ElementHandle::find_by_accessible_label(&window, label).next())
+                .filter_map(|label| ElementHandle::find_by_accessible_label(window, label).next())
                 .map(|view| view.absolute_position().x)
                 .collect();
             views.sort_by(f32::total_cmp);
             views
         };
-        let shown = views();
+        let shown = views(
+            &window,
+            ["Lost scores: Lost plays", "Lost scores: Potential Top"],
+        );
         assert_eq!(shown.len(), 2);
         assert!(shown[0] < shown[1]);
-        show_pictures(&window.global::<State>(), true);
+        state.set_tab(3);
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
-        assert!(views().is_empty());
+        let unranked = views(
+            &window,
+            ["Unranked PP: Potential Top", "Unranked PP: All plays"],
+        );
+        assert_eq!(unranked.len(), 2);
+        assert!(unranked[0] < unranked[1]);
+        assert!(
+            ElementHandle::find_by_accessible_label(&window, "Lost scores: Lost plays")
+                .next()
+                .is_none()
+        );
+        show_pictures(&state, true);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
+        assert!(
+            views(
+                &window,
+                ["Unranked PP: Potential Top", "Unranked PP: All plays"]
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -426,13 +452,19 @@ mod tests {
         let window = images_window(650.0, &["Lost Scores"]);
         let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
         let tables = calls.clone();
-        window
-            .global::<State>()
-            .on_set_tab(move |index| tables.borrow_mut().push(index));
+        let state = window.global::<State>();
+        state.on_set_tab(move |index| tables.borrow_mut().push(index));
+        state.set_has_top(true);
+        settle();
         for label in ["Lost scores: Lost plays", "Lost scores: Potential Top"] {
             click_label(&window, label);
         }
-        assert_eq!(*calls.borrow(), [0, 1]);
+        state.set_tab(2);
+        settle();
+        for label in ["Unranked PP: Potential Top", "Unranked PP: All plays"] {
+            click_label(&window, label);
+        }
+        assert_eq!(*calls.borrow(), [0, 1, 2, 3]);
     }
 
     fn arrows(window: &MainWindow) -> usize {
@@ -524,6 +556,7 @@ mod tests {
                 tone: 0,
             }])));
             state.set_search_open(true);
+            state.set_has_top(true);
             i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
             assert_eq!(count(&window, "FootPair"), 1, "{width} tables");
             assert_eq!(count(&window, "SearchToggle"), 1, "{width} tables");
@@ -1022,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn the_next_features_wait_as_locked_tiles_between_the_open_ones() {
+    fn the_next_feature_waits_as_a_locked_tile_after_the_open_ones() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();
         state.set_has_results(true);
@@ -1040,17 +1073,15 @@ mod tests {
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
         assert_eq!(
             ElementHandle::find_by_accessible_label(&window, "soon").count(),
-            2
+            1
         );
-        for label in ["Unranked PP", "Restore maps"] {
-            let tile = ElementHandle::find_by_accessible_label(&window, label)
-                .next()
-                .unwrap();
-            tile.invoke_accessible_default_action();
-            settle();
-            assert_eq!(state.get_feature(), 1, "{label}");
-            assert!(!state.get_show_results(), "{label}");
-        }
+        ElementHandle::find_by_accessible_label(&window, "Restore maps")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        settle();
+        assert_eq!(state.get_feature(), 1);
+        assert!(!state.get_show_results());
     }
 
     #[test]
@@ -1118,6 +1149,60 @@ mod tests {
         assert!(calls.borrow().is_empty());
         press(&window, Key::Escape);
         assert_eq!(*calls.borrow(), ["back"]);
+    }
+
+    #[test]
+    fn the_unranked_tile_opens_its_top_and_the_sources_switch_without_a_mouse() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        let shown = calls.clone();
+        state.on_see_full_results(move || shown.borrow_mut().push("see-full-results"));
+        let tabs = calls.clone();
+        state.on_set_tab(move |index| {
+            tabs.borrow_mut().push(if index == 2 {
+                "unranked-top"
+            } else {
+                "other-tab"
+            })
+        });
+        let toggled = calls.clone();
+        state.on_toggle_source(move |index| {
+            toggled
+                .borrow_mut()
+                .push(["ranked", "lost", "loved", "unranked", "practice"][index as usize])
+        });
+        state.set_has_results(true);
+        settle();
+        activate(&window, "Unranked PP");
+        assert!(calls.borrow().is_empty());
+        state.set_has_extras(true);
+        settle();
+        activate(&window, "Unranked PP");
+        assert_eq!(*calls.borrow(), ["see-full-results", "unranked-top"]);
+        state.set_show_results(true);
+        state.set_tab(2);
+        state.set_chips(chips(&[
+            (0, "Ranked", true),
+            (2, "Loved", true),
+            (4, "Practice", false),
+        ]));
+        settle();
+        activate_as(&window, "Practice", AccessibleRole::Checkbox);
+        activate_as(&window, "Loved", AccessibleRole::Checkbox);
+        assert_eq!(calls.borrow()[2..], ["practice", "loved"]);
+    }
+
+    fn chips(list: &[(i32, &str, bool)]) -> slint::ModelRc<SourceChip> {
+        slint::ModelRc::new(slint::VecModel::from(
+            list.iter()
+                .map(|(index, label, on)| SourceChip {
+                    index: *index,
+                    label: (*label).into(),
+                    on: *on,
+                    ..SourceChip::default()
+                })
+                .collect::<Vec<_>>(),
+        ))
     }
 
     #[test]
@@ -2335,6 +2420,7 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let window = table_window(1440.0, Vec::new());
         let state = window.global::<State>();
+        state.set_has_top(true);
         state.set_empty_title("No lost plays".into());
         state.set_empty_text("No replays from before 9 October 2024".into());
         state.set_tab_labels(ModelRc::new(VecModel::from(vec![
@@ -2466,11 +2552,83 @@ mod tests {
     }
 
     #[test]
+    fn the_source_bar_says_what_it_counts_and_explains_practice() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = table_window(2560.0, vec![score_row("Title", "Insane", &["HD"], "", "")]);
+        let state = window.global::<State>();
+        let chip = |index: i32, label: &str, on: bool, tip: &str| SourceChip {
+            index,
+            label: label.into(),
+            on,
+            about: if tip.is_empty() {
+                "".into()
+            } else {
+                format!("What are {} plays?", label.to_lowercase()).into()
+            },
+            tip: tip.into(),
+        };
+        state.set_chips(ModelRc::new(VecModel::from(vec![
+            chip(0, "Ranked", true, ""),
+            chip(2, "Loved", true, ""),
+            chip(4, "Practice", false, "Plays on maps made for training"),
+        ])));
+        state.set_tab(2);
+        settle();
+        let found = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("no {label}"))
+        };
+        found("Count:");
+        let practice = found("Practice");
+        assert_eq!(practice.accessible_checked(), Some(false));
+        let hint = found("What are practice plays?");
+        assert_eq!(
+            hint.accessible_description().as_deref(),
+            Some("Plays on maps made for training")
+        );
+        let right = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        let bar = ElementHandle::find_by_element_type_name(&window, "SourceBar")
+            .next()
+            .unwrap();
+        let rows = right(&found("415 pp"));
+        assert!(
+            (right(&bar) - rows).abs() < 24.0,
+            "bar ends at {}, rows at {rows}",
+            right(&bar)
+        );
+        let toggled = Rc::new(std::cell::Cell::new(-1));
+        let seen = toggled.clone();
+        state.on_toggle_source(move |index| seen.set(index));
+        practice.invoke_accessible_default_action();
+        assert_eq!(toggled.get(), 4);
+    }
+
+    #[test]
+    fn a_practice_row_says_practice_next_to_its_date() {
+        i_slint_backend_testing::init_no_event_loop();
+        let mut practice = score_row("Drill", "practice", &[], "3 September 2024", "3 Sep 2024");
+        practice.practice = true;
+        let window = table_window(
+            1440.0,
+            vec![practice, score_row("Song", "Insane", &[], "", "")],
+        );
+        let marks: Vec<_> =
+            ElementHandle::find_by_accessible_label(&window, "practice play").collect();
+        assert_eq!(marks.len(), 1);
+        let date = ElementHandle::find_by_accessible_label(&window, "3 Sep 2024")
+            .next()
+            .unwrap();
+        assert!(marks[0].absolute_position().x > date.absolute_position().x);
+    }
+
+    #[test]
     fn a_scan_without_milestones_says_to_scan_again_on_its_tile() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();
         state.set_connected(true);
         state.set_has_results(true);
+        state.set_has_extras(true);
         state.set_history_ready(false);
         settle();
         assert_eq!(
@@ -2555,6 +2713,8 @@ mod tests {
         show_pictures(&state, false);
         settle();
         activate(&window, "Back");
+        state.set_has_top(true);
+        settle();
         for label in ["Lost scores: Potential Top", "Lost scores: Lost plays"] {
             activate(&window, label);
         }
@@ -3162,6 +3322,25 @@ mod tests {
         state.set_history_view(1);
         settle();
         assert!(shown("Reworks gave you 0 pp"));
+    }
+
+    #[test]
+    fn the_picked_sources_are_told_to_screen_readers() {
+        let (window, _calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_has_results(true);
+        state.set_has_extras(true);
+        state.set_show_results(true);
+        state.set_tab(3);
+        state.set_chips(chips(&[(2, "Loved", false), (4, "Practice", true)]));
+        settle();
+        let checked = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .and_then(|element| element.accessible_checked())
+        };
+        assert_eq!(checked("Practice"), Some(true));
+        assert_eq!(checked("Loved"), Some(false));
     }
 
     #[test]

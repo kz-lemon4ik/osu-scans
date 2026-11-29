@@ -5,12 +5,13 @@ use jiff::tz::TimeZone;
 use osu_scans_app::rows::{thousands, weight_percent};
 use osu_scans_core::grade::Grade;
 use osu_scans_core::maps::MapStatus;
+use osu_scans_core::unranked_pp::Extra;
 use slint::{Color, Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 
 use crate::milestones_panel::Sheet;
 use crate::share::milestones::Scale;
-use crate::table::{CopiedPlay, Detail, Item, Tab, Table, copied_line, mod_acronyms, when};
-use crate::{FootItem, ModPill, ScoreInfo, ScoreRow};
+use crate::table::{CopiedPlay, Detail, Item, Source, Tab, Table, copied_line, mod_acronyms, when};
+use crate::{FootItem, ModPill, ScoreInfo, ScoreRow, SourceChip};
 
 const MOD_FALLBACK: u32 = 0x9aa0aa;
 
@@ -78,6 +79,9 @@ fn kept_tip(kept: f64, counted: f64) -> String {
 }
 
 fn weight_tip(weight: f64, weighted: f64) -> String {
+    if weight <= 0.0 {
+        return String::new();
+    }
     format!(
         "weighted {} \u{2192} {weighted:.1} pp",
         weight_percent(weight)
@@ -123,6 +127,25 @@ pub fn mods_width(items: &[Item]) -> f32 {
 
 pub(crate) fn color(rgb: u32) -> Color {
     Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
+    let sources = table.sources(tab);
+    let chips: Vec<SourceChip> = Source::ALL
+        .into_iter()
+        .filter(|source| table.offers(tab, *source))
+        .map(|source| {
+            let (about, tip) = source.about();
+            SourceChip {
+                index: source.index(),
+                label: source.label().into(),
+                on: source.on(sources),
+                about: about.into(),
+                tip: tip.into(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(chips))
 }
 
 fn mod_pills(mods: &str) -> ModelRc<ModPill> {
@@ -199,6 +222,7 @@ pub fn row(item: &Item) -> ScoreRow {
         sub_red: sub_red.into(),
         pp_tip: pp_tip.into(),
         lost,
+        practice: item.extra == Some(Extra::Practice),
         fresh: item.fresh,
         replay: item.replay,
         status_icon: mark.0,
@@ -453,10 +477,12 @@ mod tests {
     use jiff::tz::TimeZone;
     use osu_scans_app::history::{SavedScan, VERSION};
     use osu_scans_app::pipeline::PotentialResult;
-    use osu_scans_app::rows::{Hits, LostRow, PotentialRow};
+    use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
     use osu_scans_core::grade::Grade;
     use osu_scans_core::maps::MapStatus;
     use slint::Model;
+
+    use osu_scans_core::unranked_pp::Extra;
 
     use super::{
         beatmap_link, foot, grade_mark, lost_text, milestone_info, milestone_text, mod_acronyms,
@@ -576,9 +602,36 @@ mod tests {
             player_name: "Player".into(),
             include_all: false,
             check_missing: false,
-            lost: Vec::new(),
-            lost_total: 0,
-            lost_ranked: 0,
+            lost: vec![LostRow {
+                pp: 400.0,
+                kept_pp: 380.0,
+                counted_pp: None,
+                score: 1_234_567,
+                kept_score: 1_000_000,
+                mods: String::new(),
+                unix_time: 1_725_406_740,
+                played: "2024-09-03".into(),
+                status: MapStatus::Ranked,
+                beatmap_md5: "0b577cbe9bc774600d20cfa17c0aa94c".into(),
+                beatmap_id: Some(5),
+                beatmapset_id: None,
+                artist: "A".into(),
+                title: "T".into(),
+                version: "Insane".into(),
+                file: "a.osr".into(),
+                creator: "Mapper".into(),
+                hits: Hits {
+                    n300: 400,
+                    n100: 10,
+                    n50: 1,
+                    misses: 0,
+                },
+                accuracy: 97.0,
+                grade: Grade::S,
+                max_combo: 500,
+            }],
+            lost_total: 1,
+            lost_ranked: 1,
             before_cutoff: None,
             timeline: None,
             coverage: None,
@@ -594,19 +647,26 @@ mod tests {
             lost_in_top: 2,
             rows: Vec::new(),
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         let table = Table::in_zone(&scan, &TimeZone::UTC);
+        let shown = row(&table.rows(Tab::Top)[0]);
+        assert_eq!(
+            (shown.status_icon, shown.status_tip.as_str()),
+            (1, "Ranked")
+        );
+        assert_eq!(shown.sub_red, "\u{2212}20.0 pp");
+        assert!(shown.lost);
         foot(&table, Tab::Top).iter().collect()
     }
 
     #[test]
-    fn only_the_potential_accuracy_takes_the_tone_in_the_potential_foot() {
+    fn only_the_counted_accuracy_takes_the_tone_in_the_top_foot() {
         let items = potential_foot();
         let accuracy = &items[3];
         assert_eq!(accuracy.label, "Accuracy");
         assert_eq!(accuracy.value, "98.38% →");
-        assert_eq!(accuracy.tail, "97.95%");
+        assert_eq!(accuracy.tail, "97.00%");
         assert_eq!(accuracy.tone, -1);
         assert_eq!(items[0].value, "8,479 pp");
         assert_eq!(items[0].tone, 0);
@@ -614,11 +674,12 @@ mod tests {
     }
 
     #[test]
-    fn the_lost_plays_number_in_the_top_is_red() {
+    fn the_top_foot_counts_the_plays_it_added() {
         let items = potential_foot();
-        assert_eq!(items[4].label, "Lost plays in your top");
-        assert_eq!(items[4].value, "2");
-        assert_eq!(items[4].tone, -1);
+        assert_eq!(items[1].value, "8,879 pp");
+        assert_eq!(items[4].label, "New in your top");
+        assert_eq!(items[4].value, "1");
+        assert_eq!(items[4].tone, 0);
     }
 
     #[test]
@@ -671,6 +732,7 @@ mod tests {
             weight_tip(0.95_f64.powi(199), 0.0),
             "weighted <0.01% \u{2192} 0.0 pp"
         );
+        assert_eq!(weight_tip(0.0, 0.0), "");
         assert_eq!(lost_text(411.87, 400.0), "\u{2212}11.9 pp");
         assert_eq!(beatmap_link(Some(77)), "b/77");
         assert_eq!(beatmap_link(None), "");
@@ -779,6 +841,7 @@ mod tests {
             grade: Grade::A,
             status,
             kept_pp: None,
+            extra: None,
         }
     }
 
@@ -792,22 +855,44 @@ mod tests {
             lost_in_top: 1,
             rows,
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         }
     }
 
     #[test]
     fn a_lost_row_of_the_top_is_marked_by_its_status_and_tells_its_loss() {
-        let mut scan = saved(Vec::new());
-        let weighted = |place, pp, lost, status, kept_pp| PotentialRow {
-            lost,
-            kept_pp,
-            ..potential_row(place, pp, status)
-        };
-        scan.potential = Some(potential(vec![
-            weighted(1, 415.0, true, MapStatus::Ranked, Some(331.8)),
-            weighted(2, 400.0, false, MapStatus::Ranked, None),
-        ]));
+        let mut scan = saved(vec![LostRow {
+            pp: 415.0,
+            kept_pp: 331.8,
+            beatmap_id: Some(1),
+            ..lost_row()
+        }]);
+        let plain = potential_row(1, 400.0, MapStatus::Ranked);
+        scan.potential = Some(PotentialResult {
+            online: vec![OnlineRow {
+                place: plain.place,
+                pp: plain.pp,
+                weight: plain.weight,
+                weighted: plain.weighted,
+                beatmap_id: 2,
+                beatmapset_id: None,
+                artist: plain.artist,
+                title: plain.title,
+                version: plain.version,
+                creator: plain.creator,
+                mods: plain.mods,
+                accuracy: plain.accuracy,
+                grade: plain.grade,
+                hits: plain.hits,
+                score: plain.score,
+                max_combo: 1,
+                beatmap_md5: None,
+                score_page: None,
+                unix_time: plain.unix_time,
+                played: plain.played,
+            }],
+            ..potential(Vec::new())
+        });
         let table = Table::in_zone(&scan, &TimeZone::UTC);
         let rows = table.rows(Tab::Top);
         let (lost, plain) = (row(&rows[0]), row(&rows[1]));
@@ -1060,6 +1145,25 @@ mod tests {
         assert!(shown.combo.is_empty());
         assert!(shown.kept.is_empty());
         assert!(shown.loss.is_empty());
+    }
+
+    #[test]
+    fn a_practice_play_is_marked_and_keeps_the_status_of_its_map() {
+        let mut item = crate::table::Item::weighted_for_tests(3, 300.0, 0.0, 0.0);
+        item.extra = Some(Extra::Practice);
+        item.status = Some(MapStatus::Graveyard);
+        let shown = row(&item);
+        assert!(shown.practice);
+        assert_eq!(
+            (shown.status_icon, shown.status_tip.as_str()),
+            (0, "Graveyard")
+        );
+        assert!(shown.pp_tip.is_empty());
+        item.extra = Some(Extra::Loved);
+        item.status = Some(MapStatus::Loved);
+        let loved = row(&item);
+        assert!(!loved.practice);
+        assert_eq!(loved.status_icon, 2);
     }
 
     #[test]
