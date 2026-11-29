@@ -1,10 +1,12 @@
 use osu_api::Score;
 use osu_formats::ReplayHeader;
+use osu_scans_core::ScannedReplay;
 use osu_scans_core::grade::{Grade, grade};
 use osu_scans_core::lost::LostScore;
 use osu_scans_core::maps::{MapCatalog, MapStatus};
 use osu_scans_core::potential::{Origin, Play, Potential, WEIGHT};
 use osu_scans_core::pp::accuracy;
+use osu_scans_core::unranked_pp::{Extra, ExtraPlay};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +123,8 @@ pub struct PotentialRow {
     pub grade: Grade,
     pub status: MapStatus,
     pub kept_pp: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Extra>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,6 +214,7 @@ pub fn online_rows(online: &[Score]) -> Vec<OnlineRow> {
 
 struct Details {
     lost: bool,
+    extra: Option<Extra>,
     beatmapset_id: Option<u32>,
     artist: String,
     title: String,
@@ -232,6 +237,48 @@ pub fn potential_rows(
     lost: &[(usize, Play)],
     catalog: &MapCatalog,
 ) -> Vec<PotentialRow> {
+    unranked_rows(potential, online, found, lost, &[], &[], catalog)
+}
+
+fn local_details(
+    play: &ScannedReplay,
+    catalog: &MapCatalog,
+    status: MapStatus,
+    kept_pp: Option<f64>,
+) -> Details {
+    let metadata = play.beatmap.as_ref().map(|beatmap| &beatmap.metadata);
+    Details {
+        lost: kept_pp.is_some(),
+        extra: None,
+        beatmapset_id: metadata.and_then(|m| m.beatmapset_id).or_else(|| {
+            catalog
+                .get(&play.header.beatmap_md5)
+                .and_then(|info| info.beatmapset_id)
+        }),
+        artist: metadata.map(|m| m.artist.clone()).unwrap_or_default(),
+        title: metadata.map(|m| m.title.clone()).unwrap_or_default(),
+        version: metadata.map(|m| m.version.clone()).unwrap_or_default(),
+        creator: metadata.map(|m| m.creator.clone()).unwrap_or_default(),
+        mods: play.header.mods.acronyms(),
+        unix_time: play.header.unix_time(),
+        played: date(play.header.unix_time()),
+        hits: Hits::of(&play.header),
+        score: play.header.score.into(),
+        grade: grade(&play.header),
+        status,
+        kept_pp,
+    }
+}
+
+pub fn unranked_rows(
+    potential: &Potential,
+    online: &[Score],
+    found: &[LostScore],
+    lost: &[(usize, Play)],
+    extras: &[ExtraPlay],
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+) -> Vec<PotentialRow> {
     potential
         .top
         .iter()
@@ -242,6 +289,7 @@ pub fn potential_rows(
                     let score = &online[i];
                     Details {
                         lost: false,
+                        extra: None,
                         beatmapset_id: Some(score.beatmapset.id),
                         artist: score.beatmapset.artist.clone(),
                         title: score.beatmapset.title.clone(),
@@ -259,27 +307,22 @@ pub fn potential_rows(
                 }
                 Origin::Lost(i) => {
                     let lost_score = &found[lost[i].0];
-                    let play = lost_score.play;
-                    let metadata = play.beatmap.as_ref().map(|beatmap| &beatmap.metadata);
+                    local_details(
+                        lost_score.play,
+                        catalog,
+                        lost_score.status,
+                        Some(lost_score.kept.pp.unwrap_or_default()),
+                    )
+                }
+                Origin::Extra(i) => {
+                    let extra = &extras[i];
+                    let play = &replays[extra.replay];
+                    let status = catalog
+                        .get(&play.header.beatmap_md5)
+                        .map_or(MapStatus::Unknown, |info| info.status);
                     Details {
-                        lost: true,
-                        beatmapset_id: metadata.and_then(|m| m.beatmapset_id).or_else(|| {
-                            catalog
-                                .get(&play.header.beatmap_md5)
-                                .and_then(|info| info.beatmapset_id)
-                        }),
-                        artist: metadata.map(|m| m.artist.clone()).unwrap_or_default(),
-                        title: metadata.map(|m| m.title.clone()).unwrap_or_default(),
-                        version: metadata.map(|m| m.version.clone()).unwrap_or_default(),
-                        creator: metadata.map(|m| m.creator.clone()).unwrap_or_default(),
-                        mods: play.header.mods.acronyms(),
-                        unix_time: play.header.unix_time(),
-                        played: date(play.header.unix_time()),
-                        hits: Hits::of(&play.header),
-                        score: play.header.score.into(),
-                        grade: grade(&play.header),
-                        status: lost_score.status,
-                        kept_pp: Some(lost_score.kept.pp.unwrap_or_default()),
+                        extra: Some(extra.extra),
+                        ..local_details(play, catalog, status, None)
                     }
                 }
             };
@@ -304,6 +347,58 @@ pub fn potential_rows(
                 grade: details.grade,
                 status: details.status,
                 kept_pp: details.kept_pp,
+                extra: details.extra,
+            }
+        })
+        .collect()
+}
+
+pub const EARLIEST_PLAY: i64 = 1_167_609_600;
+const DAY: i64 = 86_400;
+
+pub fn extra_rows(
+    extras: &[ExtraPlay],
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+    now: i64,
+) -> Vec<PotentialRow> {
+    let possible = EARLIEST_PLAY..=now + DAY;
+    let mut sorted: Vec<&ExtraPlay> = extras
+        .iter()
+        .filter(|extra| possible.contains(&replays[extra.replay].header.unix_time()))
+        .collect();
+    sorted.sort_by(|a, b| b.play.pp.total_cmp(&a.play.pp));
+    sorted
+        .into_iter()
+        .enumerate()
+        .map(|(index, extra)| {
+            let play = &replays[extra.replay];
+            let status = catalog
+                .get(&play.header.beatmap_md5)
+                .map_or(MapStatus::Unknown, |info| info.status);
+            let details = local_details(play, catalog, status, None);
+            PotentialRow {
+                place: index + 1,
+                pp: extra.play.pp,
+                weight: 0.0,
+                weighted: 0.0,
+                lost: false,
+                beatmap_id: extra.play.beatmap_id,
+                beatmapset_id: details.beatmapset_id,
+                artist: details.artist,
+                title: details.title,
+                version: details.version,
+                creator: details.creator,
+                mods: details.mods,
+                accuracy: extra.play.accuracy,
+                unix_time: details.unix_time,
+                played: details.played,
+                hits: details.hits,
+                score: details.score,
+                grade: details.grade,
+                status: details.status,
+                kept_pp: None,
+                extra: Some(extra.extra),
             }
         })
         .collect()
@@ -379,9 +474,11 @@ mod tests {
 
     use osu_scans_core::grade::Grade;
 
+    use osu_scans_core::unranked_pp::{Extra, ExtraPlay};
+
     use super::{
-        Hits, LostRow, date, mod_acronyms, online_rows, potential_rows, rows, thousands,
-        weight_percent,
+        Hits, LostRow, date, extra_rows, mod_acronyms, online_rows, potential_rows, rows,
+        thousands, weight_percent,
     };
 
     fn replay(name: &str, score: u32, pp: f64, unix_time: i64) -> ScannedReplay {
@@ -419,6 +516,95 @@ mod tests {
             }),
             pp: Some(pp),
         }
+    }
+
+    #[test]
+    fn an_uncounted_play_with_an_impossible_date_stays_out() {
+        let now = 1_800_000_000;
+        let replays = vec![
+            replay("a.osr", 1000, 150.0, 978_307_200),
+            replay("b.osr", 2000, 320.0, now + 2 * 86_400),
+            replay("c.osr", 3000, 210.0, now - 86_400),
+        ];
+        let catalog = MapCatalog::default();
+        let extras: Vec<ExtraPlay> = (0..3)
+            .map(|replay| ExtraPlay {
+                replay,
+                extra: Extra::Unranked,
+                play: Play {
+                    beatmap_id: 0,
+                    pp: replays[replay].pp.unwrap_or_default(),
+                    accuracy: 99.0,
+                },
+            })
+            .collect();
+        let rows = extra_rows(&extras, &replays, &catalog, now);
+        assert_eq!(rows.iter().map(|row| row.pp).collect::<Vec<_>>(), [210.0]);
+    }
+
+    #[test]
+    fn every_uncounted_play_becomes_a_row_best_first() {
+        let replays = vec![
+            replay("a.osr", 1000, 150.0, 1_600_000_000),
+            replay("b.osr", 2000, 320.0, 1_600_000_100),
+        ];
+        let mut catalog = MapCatalog::default();
+        catalog.insert(
+            "aaaa".into(),
+            MapInfo {
+                beatmap_id: Some(11),
+                beatmapset_id: Some(1),
+                status: MapStatus::Loved,
+                ranked_at: None,
+                outdated: false,
+                checked_at: None,
+            },
+        );
+        let extras = vec![
+            ExtraPlay {
+                replay: 0,
+                extra: Extra::Practice,
+                play: Play {
+                    beatmap_id: 12,
+                    pp: 150.0,
+                    accuracy: 97.0,
+                },
+            },
+            ExtraPlay {
+                replay: 1,
+                extra: Extra::Loved,
+                play: Play {
+                    beatmap_id: 11,
+                    pp: 320.0,
+                    accuracy: 99.0,
+                },
+            },
+        ];
+        let rows = extra_rows(&extras, &replays, &catalog, 1_800_000_000);
+        let listed: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.place,
+                    row.pp,
+                    row.extra,
+                    row.beatmap_id,
+                    row.lost,
+                    row.weight,
+                    row.kept_pp,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (1, 320.0, Some(Extra::Loved), 11, false, 0.0, None),
+                (2, 150.0, Some(Extra::Practice), 12, false, 0.0, None),
+            ]
+        );
+        assert_eq!(rows[0].status, MapStatus::Loved);
+        assert_eq!(rows[0].accuracy, 99.0);
+        assert_eq!(rows[1].title, "B");
     }
 
     fn score() -> Score {

@@ -508,7 +508,15 @@ fn show_potential(
         events,
     )?;
     let scores = pipeline::find(&read.scan, &catalog, timings);
-    let result = pipeline::potential(api.as_mut(), &player, &scores, &catalog, timings, events)?;
+    let result = pipeline::potential(
+        api.as_mut(),
+        &player,
+        &read.scan.replays,
+        &scores,
+        &catalog,
+        timings,
+        events,
+    )?;
     if json {
         write_json(
             io::stdout().lock(),
@@ -618,7 +626,15 @@ fn submit(
     let scores = pipeline::find(&read.scan, &catalog, timings);
     let found = pipeline::lost(&read.scan, &scores, &catalog);
     let known = catalog.with_fallback(&read.local);
-    let top = pipeline::potential_top(api.as_mut(), &player, &scores, &known, timings, events)?;
+    let top = pipeline::potential_top(
+        api.as_mut(),
+        &player,
+        &read.scan.replays,
+        &scores,
+        &known,
+        timings,
+        events,
+    )?;
     let include_all =
         setup::config_file().is_some_and(|path| setup::load_settings(&path).include_all);
     let mut scan = pipeline::saved(&from, include_all, &player, found, top);
@@ -637,7 +653,11 @@ fn submit(
     );
     let folder = history::save(&scans_dir, &scan)?;
     let mut server = Server::new(Http::new(USER_AGENT), &base).with_session(&session.token);
-    let mut sent = server.submit(&submission::body(&scan)?)?;
+    let (body, left_out) = submission::fitted(&scan)?;
+    if left_out > 0 {
+        eprintln!("{left_out} uncounted plays were left out to fit the 4 MB the server takes");
+    }
+    let mut sent = server.submit(&body)?;
     let mut record = Sent::new(&sent, server.base());
     history::remember(&folder, &record)?;
     let id = sent.id.clone();

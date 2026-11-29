@@ -11,6 +11,7 @@ mod score_id;
 mod songs;
 mod ticker;
 pub mod timeline;
+pub mod unranked_pp;
 
 pub use scan::{
     ReplayReadError, Scan, ScanError, ScanTimings, ScannedReplay, Stage, UnreadableReplay, scan,

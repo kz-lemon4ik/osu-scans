@@ -385,6 +385,7 @@ mod tests {
                     grade: Grade::S,
                     status: MapStatus::Loved,
                     kept_pp: (i % 2 == 1).then_some(0.1 + 0.2),
+                    extra: None,
                 }
             })
             .collect();
@@ -454,7 +455,7 @@ mod tests {
             lost_in_top,
             rows: Vec::new(),
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         scan
     }
@@ -618,7 +619,7 @@ mod tests {
             lost_in_top: 2,
             rows,
             online,
-            unranked: None,
+            extras: Vec::new(),
         });
         let folder = save(dir.path(), &saved).unwrap();
         assert_eq!(load(&folder).unwrap(), saved);
@@ -639,7 +640,7 @@ mod tests {
             lost_in_top: 0,
             rows,
             online,
-            unranked: None,
+            extras: Vec::new(),
         });
         let mut json = serde_json::to_value(&saved).unwrap();
         let mut stripped = 0;

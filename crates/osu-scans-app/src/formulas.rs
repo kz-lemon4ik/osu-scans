@@ -4,9 +4,8 @@ use losu_pp::{BONUS_CHANGE, Map, Score, System, UNRANKED_MODS, VERSION, rated, t
 use osu_formats::ReplayHeader;
 use osu_scans_core::timeline::{Rater, Rating};
 
+use crate::rows::EARLIEST_PLAY;
 use crate::timeline::{Formulas, SavedSystem};
-
-const EARLIEST_PLAY: i64 = 1_167_609_600;
 
 pub struct Losu;
 

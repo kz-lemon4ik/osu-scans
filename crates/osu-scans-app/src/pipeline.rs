@@ -11,13 +11,15 @@ use osu_scans_core::lost::LostScore;
 use osu_scans_core::maps::{self, MapCatalog, MapSource, MapStatus, Wanted};
 use osu_scans_core::missing::{MissingError, OsuFiles, fetch_missing, missing_maps};
 use osu_scans_core::potential::{self, Play};
+use osu_scans_core::unranked_pp;
 use osu_scans_core::{Scan, ScannedReplay, Stage, lost as find_lost, pp};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{self, SavedScan};
 use crate::online::Player;
 use crate::rows::{
-    LostRow, OnlineRow, PotentialRow, online_rows, potential_rows, printable, rows as lost_rows,
+    LostRow, OnlineRow, PotentialRow, extra_rows, online_rows, potential_rows, printable,
+    rows as lost_rows,
 };
 use crate::setup;
 use crate::timeline::{self, Coverage, Formulas as _};
@@ -115,16 +117,8 @@ pub struct PotentialResult {
     pub lost_in_top: usize,
     pub rows: Vec<PotentialRow>,
     pub online: Vec<OnlineRow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unranked: Option<UnrankedTop>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct UnrankedTop {
-    pub pp: f64,
-    pub accuracy: f64,
-    pub lost_in_top: usize,
-    pub rows: Vec<PotentialRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<PotentialRow>,
 }
 
 fn finished(events: &mut dyn FnMut(Event), step: Step) {
@@ -635,6 +629,7 @@ pub fn history(
 pub fn potential_top(
     api: &mut dyn Api,
     player: &Player,
+    replays: &[ScannedReplay],
     found: &[LostScore<'_>],
     catalog: &MapCatalog,
     timings: &mut Timings,
@@ -644,7 +639,7 @@ pub fn potential_top(
         events(Event::Log(NO_STATISTICS.to_owned()));
         return Ok(None);
     }
-    potential(api, player, found, catalog, timings, events).map(Some)
+    potential(api, player, replays, found, catalog, timings, events).map(Some)
 }
 
 pub fn saved(
@@ -687,6 +682,7 @@ pub fn saved(
 pub fn potential(
     api: &mut dyn Api,
     player: &Player,
+    replays: &[ScannedReplay],
     found: &[LostScore<'_>],
     catalog: &MapCatalog,
     timings: &mut Timings,
@@ -715,16 +711,13 @@ pub fn potential(
     let result = timings.time("potential top", || {
         potential::potential(&online, &lost_only, current_pp)
     });
-    let every = potential::every_lost_play(found, catalog);
-    let unranked = (every.len() > lost.len()).then(|| {
-        let plays: Vec<Play> = every.iter().map(|(_, play)| *play).collect();
-        let top = potential::potential(&online, &plays, current_pp);
-        UnrankedTop {
-            pp: top.pp,
-            accuracy: top.accuracy,
-            lost_in_top: top.lost_in_top,
-            rows: potential_rows(&top, &scores, found, &every, catalog),
-        }
+    let extras = timings.time("unranked pp", || {
+        extra_rows(
+            &unranked_pp::extra_plays(replays, catalog),
+            replays,
+            catalog,
+            unix_now(),
+        )
     });
     finished(events, Step::Potential);
     Ok(PotentialResult {
@@ -736,6 +729,6 @@ pub fn potential(
         lost_in_top: result.lost_in_top,
         rows: potential_rows(&result, &scores, found, &lost, catalog),
         online: online_rows(&scores),
-        unranked,
+        extras,
     })
 }

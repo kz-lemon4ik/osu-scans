@@ -746,6 +746,7 @@ mod tests {
             grade: Grade::S,
             status: MapStatus::Ranked,
             kept_pp: None,
+            extra: None,
         };
         assert!(in_top(&saved).is_empty());
         saved.potential = Some(PotentialResult {
@@ -762,7 +763,7 @@ mod tests {
                 place(150.0, false, 13),
             ],
             online: Vec::new(),
-            unranked: None,
+            extras: Vec::new(),
         });
         assert_eq!(in_top(&saved), [0, 1]);
     }

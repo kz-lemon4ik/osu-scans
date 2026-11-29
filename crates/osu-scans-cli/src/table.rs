@@ -149,6 +149,7 @@ mod tests {
             grade: Grade::X,
             status: MapStatus::Ranked,
             kept_pp: None,
+            extra: None,
         }
     }
 

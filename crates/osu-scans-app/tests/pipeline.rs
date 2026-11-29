@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use common::{Isolated, Replay, isolate_environment, write};
 use osu_api::{ApiError, Score, ScoreBeatmap, ScoreBeatmapset, ScoreStatistics};
+use osu_scans_app::combined::{Sources, combined};
 use osu_scans_app::history;
 use osu_scans_app::online::Player;
 use osu_scans_app::pipeline::{
@@ -19,6 +20,7 @@ use osu_scans_core::grade::Grade;
 use osu_scans_core::map_table::{MapTable, TableMap, parse_md5};
 use osu_scans_core::maps::{FetchedMap, MapCatalog, MapInfo, MapSource, MapStatus};
 use osu_scans_core::missing::OsuFiles;
+use osu_scans_core::unranked_pp::Extra;
 use tempfile::TempDir;
 
 const SAMPLE: &[u8] = include_bytes!("fixtures/sample.osu");
@@ -492,6 +494,7 @@ fn potential_merges_the_fake_online_top() {
     let result = potential(
         &mut fake,
         &player,
+        &read.scan.replays,
         &scores,
         &catalog,
         &mut timings,
@@ -504,7 +507,7 @@ fn potential_merges_the_fake_online_top() {
         [false, false, true]
     );
     assert_eq!(result.lost_in_top, 1);
-    assert_eq!(result.unranked, None);
+    assert!(result.extras.is_empty());
     assert_eq!(result.online.len(), 2);
     assert_eq!(result.current_pp, 1000.0);
     assert!(result.potential_pp > 0.0);
@@ -514,7 +517,7 @@ fn potential_merges_the_fake_online_top() {
 }
 
 #[test]
-fn a_lost_play_on_a_loved_map_counts_only_with_unranked() {
+fn a_lost_play_on_a_loved_map_counts_only_with_the_loved_plays() {
     let osu = osu_folder();
     let dir = osu.path();
     let work = tempfile::tempdir().unwrap();
@@ -549,6 +552,7 @@ fn a_lost_play_on_a_loved_map_counts_only_with_unranked() {
     let result = potential(
         &mut fake,
         &player,
+        &read.scan.replays,
         &scores,
         &catalog,
         &mut timings,
@@ -556,10 +560,23 @@ fn a_lost_play_on_a_loved_map_counts_only_with_unranked() {
     )
     .unwrap();
     assert_eq!(result.lost_in_top, 0);
-    let unranked = result.unranked.expect("a lost play on a loved map");
-    assert_eq!(unranked.lost_in_top, 1);
-    assert!(unranked.pp > result.potential_pp);
-    assert!(unranked.rows.iter().any(|row| row.lost));
+    let with_loved = combined(
+        &result,
+        &[],
+        Sources {
+            ranked: true,
+            loved: true,
+            ..Sources::default()
+        },
+    );
+    assert!(with_loved.pp > result.potential_pp);
+    assert_eq!(with_loved.added, 1);
+    assert!(
+        with_loved
+            .rows
+            .iter()
+            .any(|row| row.extra == Some(Extra::Loved))
+    );
 }
 
 fn map_table(dir: &Path, status: MapStatus, ranked_at: Option<i64>) -> PathBuf {
@@ -687,6 +704,77 @@ fn a_play_made_before_its_map_was_ranked_stays_out_of_the_history() {
     };
     assert!(history_with(1_600_000_000).is_some());
     assert!(history_with(1_800_000_000).is_none());
+}
+
+#[test]
+fn every_play_on_a_loved_map_is_listed_with_its_kind() {
+    let osu = osu_folder();
+    let dir = osu.path();
+    let work = tempfile::tempdir().unwrap();
+    let maps = work.path().join("maps.json");
+    let mut fake = Fake {
+        top: vec![online_score(100, 500.0)],
+        ..Fake::default()
+    };
+    let mut timings = Timings::new();
+    let read = read(
+        &source(dir, Some(maps)),
+        Some(&mut fake),
+        "",
+        &mut timings,
+        &mut |_| {},
+    )
+    .unwrap();
+    let mut catalog = MapCatalog::default();
+    catalog.insert(
+        SAMPLE_MD5.to_owned(),
+        MapInfo {
+            beatmap_id: Some(7),
+            beatmapset_id: Some(8),
+            status: MapStatus::Loved,
+            ranked_at: None,
+            outdated: false,
+            checked_at: None,
+        },
+    );
+    let scores = find(&read.scan, &catalog, &mut timings);
+    let player = read.player.unwrap();
+    let result = potential(
+        &mut fake,
+        &player,
+        &read.scan.replays,
+        &scores,
+        &catalog,
+        &mut timings,
+        &mut |_| {},
+    )
+    .unwrap();
+    let best = read
+        .scan
+        .replays
+        .iter()
+        .filter_map(|replay| replay.pp)
+        .fold(0.0, f64::max);
+    let listed: Vec<_> = result
+        .extras
+        .iter()
+        .map(|row| {
+            (
+                row.extra,
+                row.beatmap_id,
+                row.pp,
+                row.status,
+                row.place,
+                row.lost,
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [(Some(Extra::Loved), 7, best, MapStatus::Loved, 1, false)]
+    );
+    assert!(result.rows.iter().all(|row| row.extra.is_none()));
+    assert_eq!(timings.count("unranked pp"), 1);
 }
 
 #[test]
@@ -1037,6 +1125,7 @@ fn potential_refuses_a_player_the_api_gave_no_statistics_for() {
     let error = potential(
         &mut fake,
         &player,
+        &read.scan.replays,
         &scores,
         &MapCatalog::default(),
         &mut timings,
@@ -1137,7 +1226,7 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
         lost_in_top: 1,
         rows: Vec::new(),
         online: vec![online_row(5, 260.0)],
-        unranked: None,
+        extras: Vec::new(),
     };
     let scan = saved(
         &source(Path::new("/osu"), None),

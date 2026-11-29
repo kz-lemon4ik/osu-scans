@@ -11,16 +11,53 @@ struct Body<'a> {
     scan: &'a SavedScan,
 }
 
+pub const MAX_BODY: usize = osu_api::MAX_SUBMISSION;
+
 pub fn body(scan: &SavedScan) -> Result<Vec<u8>> {
+    Ok(sized(scan, MAX_BODY)?.0)
+}
+
+pub fn fitted(scan: &SavedScan) -> Result<(Vec<u8>, usize)> {
+    sized(scan, MAX_BODY)
+}
+
+fn sized(scan: &SavedScan, limit: usize) -> Result<(Vec<u8>, usize)> {
     let mut sent = scan.clone();
     sent.profile = None;
-    if let Some(top) = sent.potential.as_mut() {
-        top.unranked = None;
+    let all = sent.potential.as_ref().map_or(0, |top| top.extras.len());
+    let whole = encoded(&sent)?;
+    if whole.len() <= limit || all == 0 {
+        return Ok((whole, 0));
     }
+    let extras = sent
+        .potential
+        .as_ref()
+        .map(|top| top.extras.clone())
+        .unwrap_or_default();
+    let mut fits = 0;
+    let mut over = all;
+    while over - fits > 1 {
+        let middle = (fits + over) / 2;
+        if let Some(top) = sent.potential.as_mut() {
+            top.extras = extras[..middle].to_vec();
+        }
+        if encoded(&sent)?.len() <= limit {
+            fits = middle;
+        } else {
+            over = middle;
+        }
+    }
+    if let Some(top) = sent.potential.as_mut() {
+        top.extras = extras[..fits].to_vec();
+    }
+    Ok((encoded(&sent)?, all - fits))
+}
+
+fn encoded(scan: &SavedScan) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&Body {
         app: env!("CARGO_PKG_VERSION"),
         formula: FORMULA,
-        scan: &sent,
+        scan,
     })?)
 }
 
@@ -28,10 +65,83 @@ pub fn body(scan: &SavedScan) -> Result<Vec<u8>> {
 mod tests {
     use osu_scans_core::pp::FORMULA;
 
-    use super::body;
+    use osu_scans_core::unranked_pp::Extra;
+
+    use super::{MAX_BODY, body, fitted, sized};
     use crate::history::{SavedScan, VERSION};
-    use crate::pipeline::{PotentialResult, UnrankedTop};
+    use crate::pipeline::PotentialResult;
     use crate::timeline::SavedTimeline;
+
+    fn extra(beatmap_id: u32, pp: f64) -> crate::rows::PotentialRow {
+        crate::rows::PotentialRow {
+            place: beatmap_id as usize,
+            pp,
+            weight: 0.0,
+            weighted: 0.0,
+            lost: false,
+            beatmap_id,
+            beatmapset_id: None,
+            artist: "A".into(),
+            title: format!("Song {beatmap_id}"),
+            version: "Insane".into(),
+            creator: "m".into(),
+            mods: String::new(),
+            accuracy: 98.0,
+            unix_time: 1_700_000_000,
+            played: String::new(),
+            hits: crate::rows::Hits {
+                n300: 100,
+                n100: 0,
+                n50: 0,
+                misses: 0,
+            },
+            score: 1,
+            grade: osu_scans_core::grade::Grade::S,
+            status: osu_scans_core::maps::MapStatus::Loved,
+            kept_pp: None,
+            extra: Some(Extra::Loved),
+        }
+    }
+
+    fn with_extras(count: u32) -> SavedScan {
+        let mut kept = scan();
+        kept.potential = Some(PotentialResult {
+            current_pp: 8_000.0,
+            potential_pp: 8_100.0,
+            current_accuracy: 98.0,
+            potential_accuracy: 98.0,
+            global_rank: None,
+            lost_in_top: 0,
+            rows: Vec::new(),
+            online: Vec::new(),
+            extras: (1..=count)
+                .map(|id| extra(id, 1_000.0 - f64::from(id)))
+                .collect(),
+        });
+        kept
+    }
+
+    #[test]
+    fn a_scan_over_the_limit_leaves_out_its_weakest_uncounted_plays() {
+        let full = with_extras(40);
+        let whole = sized(&full, usize::MAX).unwrap().0.len();
+        let limit = whole - 2_000;
+        let (bytes, left_out) = sized(&full, limit).unwrap();
+        assert!(bytes.len() <= limit, "{} > {limit}", bytes.len());
+        assert!(left_out > 0);
+        let sent: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let kept = sent["scan"]["potential"]["extras"].as_array().unwrap();
+        assert_eq!(kept.len() + left_out, 40);
+        assert_eq!(kept[0]["beatmap_id"], 1);
+        assert_eq!(kept.last().unwrap()["beatmap_id"], kept.len());
+        assert_eq!(sized(&full, whole).unwrap().1, 0);
+    }
+
+    #[test]
+    fn the_upload_limit_is_the_servers_4_mib() {
+        assert_eq!(MAX_BODY, 4 * 1024 * 1024);
+        assert_eq!(fitted(&with_extras(3)).unwrap().1, 0);
+    }
 
     fn scan() -> SavedScan {
         SavedScan {
@@ -77,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn the_history_goes_with_the_scan_and_the_unranked_top_stays() {
+    fn the_history_and_every_uncounted_play_go_with_the_scan() {
         let mut kept = scan();
         kept.timeline = Some(SavedTimeline {
             made_at: 1_800_000_000,
@@ -104,21 +214,15 @@ mod tests {
             lost_in_top: 1,
             rows: Vec::new(),
             online: Vec::new(),
-            unranked: Some(UnrankedTop {
-                pp: 8_300.0,
-                accuracy: 97.9,
-                lost_in_top: 2,
-                rows: Vec::new(),
-            }),
+            extras: vec![extra(1, 300.0), extra(2, 200.0)],
         });
         let sent: serde_json::Value = serde_json::from_slice(&body(&kept).unwrap()).unwrap();
-        let mut expected = kept.clone();
-        expected.potential.as_mut().unwrap().unranked = None;
-        assert_eq!(sent["scan"], serde_json::to_value(&expected).unwrap());
+        assert_eq!(sent["scan"], serde_json::to_value(&kept).unwrap());
         assert_eq!(
             sent["scan"]["timeline"]["formulas"],
             serde_json::json!([8_000.0])
         );
-        assert!(sent["scan"]["potential"].get("unranked").is_none());
+        assert_eq!(sent["scan"]["potential"]["extras"][1]["extra"], "loved");
+        assert_eq!(sent["scan"]["potential"]["extras"][1]["pp"], 200.0);
     }
 }

@@ -1,5 +1,6 @@
 pub mod ago;
 pub mod cache;
+pub mod combined;
 pub mod detect;
 pub mod formulas;
 pub mod history;

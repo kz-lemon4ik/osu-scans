@@ -18,6 +18,7 @@ pub struct Play {
 pub enum Origin {
     Online(usize),
     Lost(usize),
+    Extra(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +47,15 @@ pub fn weighted_sum(plays: &[Play]) -> f64 {
 }
 
 pub fn potential(online: &[Play], lost: &[Play], current_pp: f64) -> Potential {
+    potential_with(online, lost, &[], current_pp)
+}
+
+pub fn potential_with(
+    online: &[Play],
+    lost: &[Play],
+    extra: &[Play],
+    current_pp: f64,
+) -> Potential {
     let mut slots: Vec<(Origin, Play)> = Vec::new();
     let mut by_map: HashMap<u32, usize> = HashMap::new();
     let entries = online
@@ -56,15 +66,21 @@ pub fn potential(online: &[Play], lost: &[Play], current_pp: f64) -> Potential {
             lost.iter()
                 .enumerate()
                 .map(|(i, play)| (Origin::Lost(i), *play)),
+        )
+        .chain(
+            extra
+                .iter()
+                .enumerate()
+                .map(|(i, play)| (Origin::Extra(i), *play)),
         );
     for (origin, play) in entries {
         match by_map.get(&play.beatmap_id) {
-            Some(&slot) => {
+            Some(&slot) if play.beatmap_id != 0 => {
                 if play.pp > slots[slot].1.pp {
                     slots[slot] = (origin, play);
                 }
             }
-            None => {
+            _ => {
                 by_map.insert(play.beatmap_id, slots.len());
                 slots.push((origin, play));
             }
@@ -106,18 +122,10 @@ pub fn potential(online: &[Play], lost: &[Play], current_pp: f64) -> Potential {
 }
 
 pub fn lost_plays(found: &[LostScore], catalog: &MapCatalog) -> Vec<(usize, Play)> {
-    plays_of(found, catalog, true)
-}
-
-pub fn every_lost_play(found: &[LostScore], catalog: &MapCatalog) -> Vec<(usize, Play)> {
-    plays_of(found, catalog, false)
-}
-
-fn plays_of(found: &[LostScore], catalog: &MapCatalog, ranked_only: bool) -> Vec<(usize, Play)> {
     found
         .iter()
         .enumerate()
-        .filter(|(_, lost)| !ranked_only || lost.status.gives_pp())
+        .filter(|(_, lost)| lost.status.gives_pp())
         .filter_map(|(index, lost)| {
             let beatmap_id = catalog
                 .get(&lost.play.header.beatmap_md5)
@@ -237,11 +245,6 @@ mod tests {
             .map(|(index, _)| index)
             .collect();
         assert_eq!(indices, [0, 1]);
-        let every: Vec<usize> = every_lost_play(&found, &MapCatalog::default())
-            .into_iter()
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(every, [0, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -336,6 +339,30 @@ mod tests {
     fn accuracy_is_weighted_like_pp() {
         let result = potential(&[p(1, 100.0, 100.0), p(2, 50.0, 90.0)], &[], 0.0);
         assert!(close(result.accuracy, (100.0 + 90.0 * 0.95) / (1.0 + 0.95)));
+    }
+
+    #[test]
+    fn extra_plays_join_the_top_and_maps_without_an_id_never_merge() {
+        let result = potential_with(
+            &[p(1, 300.0, 98.0)],
+            &[p(2, 250.0, 97.0)],
+            &[p(1, 320.0, 96.0), p(0, 200.0, 95.0), p(0, 190.0, 94.0)],
+            0.0,
+        );
+        assert_eq!(
+            result
+                .top
+                .iter()
+                .map(|ranked| ranked.origin)
+                .collect::<Vec<_>>(),
+            [
+                Origin::Extra(0),
+                Origin::Lost(0),
+                Origin::Extra(1),
+                Origin::Extra(2)
+            ]
+        );
+        assert_eq!(result.lost_in_top, 1);
     }
 
     #[test]
