@@ -362,7 +362,7 @@ component Profile inherits HorizontalLayout {
             }
         }
         if State.has-results && (State.summary-lost != "" || State.summary-earned != ""): HorizontalLayout {
-            spacing: 26px;
+            spacing: State.summary-unranked != "" ? 18px : 26px;
             alignment: start;
             if State.summary-earned != "": SummaryStat {
                 value: State.summary-earned;
@@ -376,6 +376,11 @@ component Profile inherits HorizontalLayout {
                 tone: State.summary-reworks-tone == 1 ? T.up : State.summary-reworks-tone == 3 ? T.down : #ffffff;
             }
             if State.summary-earned != "" && State.summary-lost != "": NumbersLine { }
+            if State.summary-unranked != "": SummaryStat {
+                value: State.summary-unranked;
+                label: "unranked";
+                tone: T.acc;
+            }
             if State.summary-lost != "": SummaryStat {
                 value: State.summary-lost;
                 label: "lost";

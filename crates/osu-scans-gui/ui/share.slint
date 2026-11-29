@@ -551,11 +551,12 @@ component BadgeStat inherits VerticalLayout {
     in property <string> value;
     in property <string> label;
     in property <color> tone: #ffffff;
+    in property <bool> small;
     spacing: 0px;
     Text {
         text: root.value;
         color: root.tone;
-        font-size: 24px;
+        font-size: root.small ? 21px : 24px;
         font-weight: 600;
     }
     Text {
@@ -577,6 +578,7 @@ export component ShareBadge inherits Window {
     in property <string> reworks;
     in property <int> reworks-tone;
     in property <string> earned;
+    in property <string> unranked;
     out property <length> image-height: 140px;
     out property <bool> summary-fits: stats.preferred-width <= stats.width;
     width: 520px;
@@ -616,23 +618,32 @@ export component ShareBadge inherits Window {
                 }
             }
             stats := HorizontalLayout {
-                spacing: 24px;
+                spacing: root.unranked != "" ? 13px : 24px;
                 alignment: start;
                 if root.earned != "": BadgeStat {
                     value: root.earned;
                     label: "earned";
                     tone: T.up;
+                    small: root.unranked != "";
                 }
                 if root.reworks != "": BadgeStat {
                     value: root.reworks;
                     label: "reworks";
                     tone: root.reworks-tone == 1 ? T.up : root.reworks-tone == 2 ? T.down : #ffffff;
+                    small: root.unranked != "";
                 }
                 if root.earned != "" && root.lost != "": NumbersLine { }
+                if root.unranked != "": BadgeStat {
+                    value: root.unranked;
+                    label: "unranked";
+                    tone: T.acc;
+                    small: true;
+                }
                 if root.lost != "": BadgeStat {
                     value: root.lost;
                     label: "lost";
                     tone: T.acc;
+                    small: root.unranked != "";
                 }
             }
         }

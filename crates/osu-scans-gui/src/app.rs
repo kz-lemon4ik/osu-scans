@@ -3035,6 +3035,7 @@ impl Session {
         }
         state.set_summary_lost(summary.lost.as_str().into());
         state.set_summary_earned(summary.earned.as_str().into());
+        state.set_summary_unranked(summary.unranked.as_str().into());
         state.set_summary_reworks(summary.reworks.as_str().into());
         state.set_summary_reworks_tone(match summary.reworks_tone {
             crate::share::milestones::Tone::Plain => 0,
@@ -3048,6 +3049,7 @@ impl Session {
         let state = self.window.global::<State>();
         state.set_summary_lost("".into());
         state.set_summary_earned("".into());
+        state.set_summary_unranked("".into());
         state.set_summary_reworks("".into());
         self.card_player.set(None);
     }
@@ -6009,6 +6011,7 @@ mod tests {
         session.show_scan(0, None, &scan);
         assert!(state.get_has_extras());
         assert_eq!(state.get_tile_unranked(), "+300");
+        assert_eq!(state.get_summary_unranked(), "+300");
         state.invoke_set_tab(2);
         assert_eq!(state.get_tab(), 2);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 1);
@@ -6023,6 +6026,7 @@ mod tests {
         state.invoke_toggle_source(4);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
         assert_eq!(state.get_tile_unranked(), "+685");
+        assert_eq!(state.get_summary_unranked(), "+300");
         assert!(labels(&state)[2].1);
         session.show_scan(0, None, &scan);
         assert_eq!(state.get_tab(), 2);
@@ -6030,6 +6034,7 @@ mod tests {
         session.show_scan(0, None, &saved_scan());
         assert!(!state.get_has_extras());
         assert_eq!(state.get_tile_unranked(), "");
+        assert_eq!(state.get_summary_unranked(), "");
         assert_eq!(state.get_tab(), 0);
         assert_eq!(state.get_chips().row_count(), 0);
         session.show_scan(0, None, &scan);

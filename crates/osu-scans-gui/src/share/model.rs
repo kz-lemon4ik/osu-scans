@@ -1,4 +1,5 @@
 use osu_scans_app::ago::ago;
+use osu_scans_app::combined::{Sources, combined};
 use osu_scans_app::history::SavedScan;
 use osu_scans_app::pipeline::PotentialResult;
 use osu_scans_app::rows::{mod_acronyms, thousands};
@@ -201,6 +202,21 @@ pub struct PlayerSummary {
     pub reworks: String,
     pub reworks_tone: crate::share::milestones::Tone,
     pub earned: String,
+    pub unranked: String,
+}
+
+fn loved_gain(scan: &SavedScan) -> String {
+    let Some(top) = scan.potential.as_ref().filter(|top| !top.extras.is_empty()) else {
+        return String::new();
+    };
+    let sources = Sources {
+        ranked: true,
+        loved: true,
+        ..Sources::default()
+    };
+    let gain = combined(top, &scan.lost, sources).pp - top.current_pp;
+    let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
+    format!("{sign}{}", thousands(gain.abs()))
 }
 
 fn lost_pp(gain: f64) -> String {
@@ -236,6 +252,7 @@ pub fn player_summary(scan: &SavedScan) -> PlayerSummary {
                 stats.reworks_tone
             }),
         earned: stats.map_or_else(String::new, |stats| stats.earned),
+        unranked: loved_gain(scan).trim_start_matches('+').to_owned(),
     }
 }
 
@@ -588,6 +605,24 @@ mod tests {
             subtitle_with("pp plays", "Replays here start in Jul 2021"),
             "pp plays \u{b7} Replays here start in Jul 2021"
         );
+    }
+
+    #[test]
+    fn the_player_summary_adds_what_loved_plays_would_give() {
+        let mut loved = weighted(1, false, "");
+        loved.pp = 230.4;
+        loved.beatmap_id = 5;
+        loved.extra = Some(osu_scans_core::unranked_pp::Extra::Loved);
+        let mut practice = loved.clone();
+        practice.pp = 900.0;
+        practice.beatmap_id = 6;
+        practice.extra = Some(osu_scans_core::unranked_pp::Extra::Practice);
+        let mut top = potential(Vec::new(), Some(1));
+        top.extras = vec![loved, practice];
+        let shown = super::player_summary(&scan(Vec::new(), Some(top)));
+        assert_eq!(shown.unranked, "230");
+        let plain = super::player_summary(&scan(Vec::new(), Some(potential(Vec::new(), Some(1)))));
+        assert_eq!(plain.unranked, "");
     }
 
     #[test]

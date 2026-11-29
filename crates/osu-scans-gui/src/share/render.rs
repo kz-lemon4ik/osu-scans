@@ -345,6 +345,7 @@ pub fn render_images(
         badge.set_reworks(summary.reworks.as_str().into());
         badge.set_reworks_tone(summary.reworks_tone as i32);
         badge.set_earned(summary.earned.as_str().into());
+        badge.set_unranked(summary.unranked.as_str().into());
         images.push(draw(&badge, 520.0, badge.get_image_height(), BADGE_FILE)?);
     }
 
