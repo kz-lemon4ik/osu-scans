@@ -3,14 +3,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
-use osu_scans_gui::{MainWindow, ScoreRow, State};
+use osu_scans_gui::{MainWindow, ScoreRow, SourceChip, State};
 use slint::LogicalPosition;
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
 };
 use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, ModelRc, PhysicalSize, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, VecModel};
 
 const HEIGHT: u32 = 800;
 
@@ -107,10 +107,11 @@ fn every_change_of_the_window_moves_instead_of_jumping() {
     state.set_perf_now("8,557".into());
     state.set_rank("#14,856".into());
     state.set_has_results(true);
+    state.set_has_top(true);
     state.set_history_ready(true);
     state.set_scan_date("3 Sep 2024".into());
     state.set_previews(ModelRc::new(VecModel::from(Vec::new())));
-    let changes: [(&str, Change); 14] = [
+    let changes: [(&str, Change); 16] = [
         ("Milestones over the controls", |s, on| {
             s.set_feature(if on { 2 } else { 1 })
         }),
@@ -144,6 +145,29 @@ fn every_change_of_the_window_moves_instead_of_jumping() {
             s.set_delete_confirm_open(on);
         }),
         ("the terms sheet", |s, on| s.set_terms_open(on)),
+        ("Potential Top to All plays in Unranked PP", |s, on| {
+            s.set_show_results(true);
+            s.set_tab(if on { 3 } else { 2 });
+        }),
+        ("a source switch", |s, on| {
+            s.set_show_results(true);
+            s.set_tab(2);
+            let chip = |index: i32, label: &str, on: bool| SourceChip {
+                index,
+                label: label.into(),
+                on,
+                ..SourceChip::default()
+            };
+            let shown = s.get_chips();
+            if shown.row_count() == 2 {
+                shown.set_row_data(1, chip(2, "Loved", on));
+            } else {
+                s.set_chips(ModelRc::new(VecModel::from(vec![
+                    chip(0, "Ranked", true),
+                    chip(2, "Loved", on),
+                ])));
+            }
+        }),
         ("the search of Lost scores", |s, on| {
             s.set_show_results(true);
             s.set_search_open(on);

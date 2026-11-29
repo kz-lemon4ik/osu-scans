@@ -199,6 +199,24 @@ pub fn run() -> Result<()> {
     run_with(|_| {})
 }
 
+fn refresh_chips(state: &State, fresh: ModelRc<crate::SourceChip>) {
+    let shown = state.get_chips();
+    let same = shown.row_count() == fresh.row_count()
+        && shown
+            .iter()
+            .zip(fresh.iter())
+            .all(|(old, new)| old.index == new.index && old.label == new.label);
+    if !same {
+        state.set_chips(fresh);
+        return;
+    }
+    for (row, chip) in fresh.iter().enumerate() {
+        if shown.row_data(row).as_ref() != Some(&chip) {
+            shown.set_row_data(row, chip);
+        }
+    }
+}
+
 fn unranked_gain(table: &Table) -> String {
     if !table.has_extras() {
         return String::new();
@@ -1967,7 +1985,7 @@ impl Session {
         let state = self.window.global::<State>();
         state.set_tab(tab.index() as i32);
         state.set_foot(foot(&self.table.borrow(), tab));
-        state.set_chips(chips(&self.table.borrow(), tab));
+        refresh_chips(&state, chips(&self.table.borrow(), tab));
         let lost = self.table.borrow().lost_total();
         state.set_lost_count(lost as i32);
         self.show_empty(tab);
@@ -6039,7 +6057,12 @@ mod tests {
             ]
         );
         state.invoke_set_tab(2);
+        let shown = state.get_chips();
         state.invoke_toggle_source(4);
+        assert!(
+            state.get_chips() == shown,
+            "the switches stay, only their state changes"
+        );
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
         assert_eq!(state.get_tile_unranked(), "+685");
         assert_eq!(state.get_summary_unranked(), "+300");
