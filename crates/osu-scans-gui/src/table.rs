@@ -564,6 +564,17 @@ impl Table {
             .is_some_and(|counted| !counted.potential.extras.is_empty())
     }
 
+    pub fn extras_of(&self, source: Option<Source>) -> usize {
+        self.counted.as_ref().map_or(0, |counted| {
+            counted
+                .potential
+                .extras
+                .iter()
+                .filter(|row| source.is_none_or(|source| row.extra == source.extra()))
+                .count()
+        })
+    }
+
     pub fn sources(&self, tab: Tab) -> Sources {
         self.sources[tab.index()]
     }

@@ -136,9 +136,18 @@ pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
         .filter(|source| table.offers(tab, *source))
         .map(|source| {
             let (about, tip) = source.about();
+            let label = if tab == Tab::UnrankedPlays {
+                format!(
+                    "{} \u{b7} {}",
+                    source.label(),
+                    thousands(table.extras_of(Some(source)) as f64)
+                )
+            } else {
+                source.label().to_owned()
+            };
             SourceChip {
                 index: source.index(),
-                label: source.label().into(),
+                label: label.into(),
                 on: source.on(sources),
                 about: about.into(),
                 tip: tip.into(),

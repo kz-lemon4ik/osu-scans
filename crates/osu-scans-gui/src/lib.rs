@@ -445,6 +445,14 @@ mod tests {
             )
             .is_empty()
         );
+        state.set_extras_count("730".into());
+        show_pictures(&state, false);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
+        let counted = [
+            "Unranked PP: Potential Top",
+            "Unranked PP: All plays \u{b7} 730",
+        ];
+        assert_eq!(views(&window, counted).len(), 2);
     }
 
     #[test]
@@ -2602,6 +2610,59 @@ mod tests {
         state.on_toggle_source(move |index| seen.set(index));
         practice.invoke_accessible_default_action();
         assert_eq!(toggled.get(), 4);
+    }
+
+    #[test]
+    fn every_source_switch_fits_the_narrowest_window_in_line() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = table_window(650.0, vec![score_row("Title", "Insane", &["HD"], "", "")]);
+        let state = window.global::<State>();
+        let chips: Vec<SourceChip> = ["Ranked", "Lost", "Loved", "Unranked", "Practice"]
+            .iter()
+            .enumerate()
+            .map(|(index, label)| SourceChip {
+                index: index as i32,
+                label: (*label).into(),
+                on: true,
+                about: if *label == "Practice" {
+                    "What are practice plays?".into()
+                } else {
+                    "".into()
+                },
+                tip: if *label == "Practice" {
+                    "Training".into()
+                } else {
+                    "".into()
+                },
+            })
+            .collect();
+        state.set_chips(ModelRc::new(VecModel::from(chips)));
+        state.set_tab(1);
+        settle();
+        let bar = ElementHandle::find_by_element_type_name(&window, "SourceBar")
+            .next()
+            .unwrap();
+        let hint = ElementHandle::find_by_accessible_label(&window, "What are practice plays?")
+            .next()
+            .unwrap();
+        let practice = ElementHandle::find_by_accessible_label(&window, "Practice")
+            .next()
+            .unwrap();
+        let end = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        assert!(
+            end(&hint) <= end(&bar) - 6.0,
+            "hint ends at {}, bar at {}",
+            end(&hint),
+            end(&bar)
+        );
+        let middle =
+            |element: &ElementHandle| element.absolute_position().y + element.size().height / 2.0;
+        assert!(
+            (middle(&hint) - middle(&practice)).abs() < 1.5,
+            "{} {}",
+            middle(&hint),
+            middle(&practice)
+        );
     }
 
     #[test]

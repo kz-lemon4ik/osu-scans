@@ -518,7 +518,7 @@ component SourceToggle inherits Rectangle {
 component SourceHint inherits Rectangle {
     in property <SourceChip> chip;
     width: 18px;
-    height: 30px;
+    height: 18px;
     Image {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -564,8 +564,11 @@ component SourceBar inherits Rectangle {
                     }
                 }
             }
-            if chip.tip != "": SourceHint {
-                chip: chip;
+            if chip.tip != "": VerticalLayout {
+                alignment: center;
+                SourceHint {
+                    chip: chip;
+                }
             }
         }
     }
@@ -1206,7 +1209,7 @@ export component ResultsPanel inherits Rectangle {
                         }
                     }
                     if State.tab >= 2: Segments {
-                        options: ["Potential Top", "All plays"];
+                        options: ["Potential Top", State.extras-count != "" ? "All plays \u{b7} " + State.extras-count : "All plays"];
                         current: State.tab - 2;
                         group: "Unranked PP";
                         picked(index) => {

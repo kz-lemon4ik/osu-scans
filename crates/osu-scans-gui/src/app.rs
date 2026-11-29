@@ -1078,6 +1078,11 @@ impl Session {
         }
         state.set_has_top(table.has_top());
         state.set_has_extras(table.has_extras());
+        state.set_extras_count(if table.has_extras() {
+            thousands(table.extras_of(None) as f64).into()
+        } else {
+            "".into()
+        });
         state.set_tile_unranked(unranked_gain(&table).into());
         let tab = self.tab.get();
         if (tab.unranked() && !table.has_extras()) || (tab == Tab::Top && !table.has_top()) {
@@ -6023,6 +6028,17 @@ mod tests {
                 ("Practice".to_owned(), false),
             ]
         );
+        assert_eq!(state.get_extras_count(), "3");
+        state.invoke_set_tab(3);
+        assert_eq!(
+            labels(&state),
+            [
+                ("Loved \u{b7} 1".to_owned(), true),
+                ("Unranked \u{b7} 1".to_owned(), true),
+                ("Practice \u{b7} 1".to_owned(), true),
+            ]
+        );
+        state.invoke_set_tab(2);
         state.invoke_toggle_source(4);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
         assert_eq!(state.get_tile_unranked(), "+685");
