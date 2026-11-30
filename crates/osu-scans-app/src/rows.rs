@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use osu_api::Score;
 use osu_formats::ReplayHeader;
 use osu_scans_core::ScannedReplay;
@@ -356,6 +358,19 @@ pub fn unranked_rows(
 pub const EARLIEST_PLAY: i64 = 1_167_609_600;
 const DAY: i64 = 86_400;
 
+pub fn mark_lost(extras: &mut [PotentialRow], lost: &[LostRow]) {
+    let counted: HashMap<(i64, u64), f64> = lost
+        .iter()
+        .map(|row| ((row.unix_time, u64::from(row.score)), row.counted()))
+        .collect();
+    for extra in extras {
+        if let Some(pp) = counted.get(&(extra.unix_time, extra.score)) {
+            extra.lost = true;
+            extra.kept_pp = Some(*pp);
+        }
+    }
+}
+
 pub fn extra_rows(
     extras: &[ExtraPlay],
     replays: &[ScannedReplay],
@@ -477,8 +492,8 @@ mod tests {
     use osu_scans_core::unranked_pp::{Extra, ExtraPlay};
 
     use super::{
-        Hits, LostRow, date, extra_rows, mod_acronyms, online_rows, potential_rows, rows,
-        thousands, weight_percent,
+        Hits, LostRow, PotentialRow, date, extra_rows, mark_lost, mod_acronyms, online_rows,
+        potential_rows, rows, thousands, weight_percent,
     };
 
     fn replay(name: &str, score: u32, pp: f64, unix_time: i64) -> ScannedReplay {
@@ -671,6 +686,65 @@ mod tests {
             vec![score()],
             replay("p", 1, 300.0, 1_700_000_000),
         )
+    }
+
+    #[test]
+    fn an_uncounted_play_that_osu_lost_is_marked_with_what_osu_counts() {
+        let play = replay("p.osr", 10_000_000, 300.0, 1_728_470_722);
+        let kept = replay("k.osr", 11_000_000, 250.0, 1_728_000_000);
+        let lost = [LostScore {
+            play: &play,
+            kept: &kept,
+            counted: kept.pp.unwrap_or_default(),
+            status: MapStatus::Loved,
+        }];
+        let lost = rows(&lost, &MapCatalog::default());
+        let row = |score: u64, unix_time: i64| PotentialRow {
+            score,
+            unix_time,
+            lost: false,
+            kept_pp: None,
+            ..extra_row()
+        };
+        let mut extras = vec![
+            row(10_000_000, lost[0].unix_time),
+            row(10_000_001, lost[0].unix_time),
+            row(10_000_000, lost[0].unix_time + 1),
+        ];
+        mark_lost(&mut extras, &lost);
+        let marks: Vec<_> = extras.iter().map(|row| (row.lost, row.kept_pp)).collect();
+        assert_eq!(marks, [(true, Some(250.0)), (false, None), (false, None)]);
+    }
+
+    fn extra_row() -> PotentialRow {
+        PotentialRow {
+            place: 1,
+            pp: 300.0,
+            weight: 0.0,
+            weighted: 0.0,
+            lost: false,
+            beatmap_id: 7,
+            beatmapset_id: None,
+            artist: "A".into(),
+            title: "T".into(),
+            version: "V".into(),
+            creator: "C".into(),
+            mods: String::new(),
+            accuracy: 99.0,
+            unix_time: 0,
+            played: String::new(),
+            hits: Hits {
+                n300: 1,
+                n100: 0,
+                n50: 0,
+                misses: 0,
+            },
+            score: 0,
+            grade: Grade::A,
+            status: MapStatus::Loved,
+            kept_pp: None,
+            extra: Some(osu_scans_core::unranked_pp::Extra::Loved),
+        }
     }
 
     #[test]

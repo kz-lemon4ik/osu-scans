@@ -7,7 +7,6 @@ use crate::rows::{LostRow, OnlineRow, PotentialRow};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sources {
-    pub ranked: bool,
     pub lost: bool,
     pub loved: bool,
     pub unranked: bool,
@@ -33,11 +32,7 @@ pub struct Combined {
 }
 
 pub fn combined(potential: &PotentialResult, lost: &[LostRow], sources: Sources) -> Combined {
-    let online: Vec<&OnlineRow> = if sources.ranked {
-        potential.online.iter().collect()
-    } else {
-        Vec::new()
-    };
+    let online: Vec<&OnlineRow> = potential.online.iter().collect();
     let lost: Vec<&LostRow> = if sources.lost {
         lost.iter().filter(|row| row.status.gives_pp()).collect()
     } else {
@@ -75,11 +70,7 @@ pub fn combined(potential: &PotentialResult, lost: &[LostRow], sources: Sources)
                 .map(|row| (row.beatmap_id, row.pp, row.accuracy))
                 .collect(),
         ),
-        if sources.ranked {
-            potential.current_pp
-        } else {
-            0.0
-        },
+        potential.current_pp,
     );
     let rows: Vec<PotentialRow> = top
         .top
@@ -292,7 +283,6 @@ mod tests {
             &potential,
             &lost,
             Sources {
-                ranked: true,
                 ..Sources::default()
             },
         );
@@ -314,7 +304,6 @@ mod tests {
             &potential,
             &lost,
             Sources {
-                ranked: true,
                 lost: true,
                 ..Sources::default()
             },
@@ -344,19 +333,23 @@ mod tests {
     }
 
     #[test]
-    fn without_ranked_plays_there_is_no_bonus() {
+    fn no_choice_of_kinds_takes_pp_away() {
         let (potential, lost) = scan();
-        let top = combined(
-            &potential,
-            &lost,
-            Sources {
-                loved: true,
-                ..Sources::default()
-            },
-        );
-        assert!(close(top.pp, 280.0), "{}", top.pp);
-        assert_eq!(top.rows.len(), 1);
-        assert_eq!(top.rows[0].extra, Some(Extra::Loved));
+        for mask in 0..16u32 {
+            let sources = Sources {
+                lost: mask & 1 > 0,
+                loved: mask & 2 > 0,
+                unranked: mask & 4 > 0,
+                practice: mask & 8 > 0,
+            };
+            let top = combined(&potential, &lost, sources);
+            assert!(top.pp >= 590.0 - 1e-9, "{sources:?}: {}", top.pp);
+            assert!(top.rows.len() >= 2, "{sources:?}");
+        }
+        assert!(close(
+            combined(&potential, &lost, Sources::default()).pp,
+            590.0
+        ));
     }
 
     #[test]
@@ -366,7 +359,6 @@ mod tests {
             &potential,
             &lost,
             Sources {
-                ranked: true,
                 practice: true,
                 ..Sources::default()
             },
@@ -405,7 +397,7 @@ mod tests {
                 .iter()
                 .map(|row| row.title.as_str())
                 .collect::<Vec<_>>(),
-            ["Lost 2"]
+            ["Ranked 1", "Lost 2"]
         );
     }
 }

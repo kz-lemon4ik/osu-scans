@@ -445,14 +445,41 @@ mod tests {
             )
             .is_empty()
         );
-        state.set_extras_count("730".into());
+        state.set_unranked_labels(ModelRc::new(VecModel::from(vec![
+            "All plays \u{b7} 730".into(),
+            "Potential Top \u{b7} 200".into(),
+        ])));
         show_pictures(&state, false);
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(250));
         let counted = [
-            "Unranked PP: Potential Top",
             "Unranked PP: All plays \u{b7} 730",
+            "Unranked PP: Potential Top \u{b7} 200",
         ];
         assert_eq!(views(&window, counted).len(), 2);
+        let left = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap()
+                .absolute_position()
+                .x
+        };
+        assert!(left(counted[0]) < left(counted[1]));
+        let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        state.on_set_tab(move |tab| seen.borrow_mut().push(tab));
+        for label in counted {
+            click_label(&window, label);
+        }
+        assert_eq!(*calls.borrow(), [3, 2]);
+        for (tab, label) in [(3, counted[0]), (2, counted[1])] {
+            state.set_tab(tab);
+            settle();
+            let current = ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap()
+                .accessible_checked();
+            assert_eq!(current, Some(true), "{label}");
+        }
     }
 
     #[test]
@@ -1160,18 +1187,15 @@ mod tests {
     }
 
     #[test]
-    fn the_unranked_tile_opens_its_top_and_the_sources_switch_without_a_mouse() {
+    fn the_unranked_tile_opens_all_plays_and_the_sources_switch_without_a_mouse() {
         let (window, calls) = keyboard_window();
         let state = window.global::<State>();
         let shown = calls.clone();
         state.on_see_full_results(move || shown.borrow_mut().push("see-full-results"));
         let tabs = calls.clone();
         state.on_set_tab(move |index| {
-            tabs.borrow_mut().push(if index == 2 {
-                "unranked-top"
-            } else {
-                "other-tab"
-            })
+            tabs.borrow_mut()
+                .push(if index == 3 { "all-plays" } else { "other-tab" })
         });
         let toggled = calls.clone();
         state.on_toggle_source(move |index| {
@@ -1186,14 +1210,10 @@ mod tests {
         state.set_has_extras(true);
         settle();
         activate(&window, "Unranked PP");
-        assert_eq!(*calls.borrow(), ["see-full-results", "unranked-top"]);
+        assert_eq!(*calls.borrow(), ["see-full-results", "all-plays"]);
         state.set_show_results(true);
         state.set_tab(2);
-        state.set_chips(chips(&[
-            (0, "Ranked", true),
-            (2, "Loved", true),
-            (4, "Practice", false),
-        ]));
+        state.set_chips(chips(&[(2, "Loved", true), (4, "Practice", false)]));
         settle();
         activate_as(&window, "Practice", AccessibleRole::Checkbox);
         activate_as(&window, "Loved", AccessibleRole::Checkbox);
@@ -1366,7 +1386,7 @@ mod tests {
         let tabs = calls.clone();
         state.on_set_tab(move |tab| {
             tabs.borrow_mut()
-                .push(["tab-0", "tab-1", "tab-2"][tab as usize])
+                .push(["tab-0", "tab-1", "tab-2", "tab-3"][tab as usize])
         });
         let sorts = calls.clone();
         state.on_sort_by(move |column| {
@@ -2576,7 +2596,6 @@ mod tests {
             tip: tip.into(),
         };
         state.set_chips(ModelRc::new(VecModel::from(vec![
-            chip(0, "Ranked", true, ""),
             chip(2, "Loved", true, ""),
             chip(4, "Practice", false, "Plays on maps made for training"),
         ])));
@@ -2587,7 +2606,10 @@ mod tests {
                 .next()
                 .unwrap_or_else(|| panic!("no {label}"))
         };
-        found("Count:");
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Count:").count(),
+            0
+        );
         let practice = found("Practice");
         assert_eq!(practice.accessible_checked(), Some(false));
         let hint = found("What are practice plays?");
@@ -2617,7 +2639,7 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let window = table_window(650.0, vec![score_row("Title", "Insane", &["HD"], "", "")]);
         let state = window.global::<State>();
-        let chips: Vec<SourceChip> = ["Ranked", "Lost", "Loved", "Unranked", "Practice"]
+        let chips: Vec<SourceChip> = ["Loved", "Unranked", "Practice", "Lost"]
             .iter()
             .enumerate()
             .map(|(index, label)| SourceChip {
@@ -2637,7 +2659,7 @@ mod tests {
             })
             .collect();
         state.set_chips(ModelRc::new(VecModel::from(chips)));
-        state.set_tab(1);
+        state.set_tab(2);
         settle();
         let bar = ElementHandle::find_by_element_type_name(&window, "SourceBar")
             .next()
@@ -2663,6 +2685,53 @@ mod tests {
             middle(&hint),
             middle(&practice)
         );
+    }
+
+    #[test]
+    fn the_box_and_the_words_of_a_tick_fill_the_place_that_answers_the_pointer() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = table_window(1440.0, vec![score_row("Title", "Insane", &["HD"], "", "")]);
+        let state = window.global::<State>();
+        state.set_chips(ModelRc::new(VecModel::from(vec![SourceChip {
+            index: 2,
+            label: "Loved".into(),
+            on: true,
+            ..Default::default()
+        }])));
+        state.set_tab(2);
+        settle();
+        let bar = ElementHandle::find_by_element_type_name(&window, "SourceBar")
+            .next()
+            .unwrap();
+        let inside = |element: &ElementHandle| {
+            let (a, b) = (element.absolute_position(), bar.absolute_position());
+            a.y >= b.y && a.y + element.size().height <= b.y + bar.size().height
+        };
+        let ticks: Vec<_> = ElementHandle::find_by_element_type_name(&window, "LabeledTick")
+            .filter(inside)
+            .collect();
+        assert_eq!(ticks.len(), 1);
+        let body = ElementHandle::find_by_element_id(&window, "LabeledTick::body")
+            .find(|element| inside(element))
+            .unwrap();
+        assert!(
+            (ticks[0].absolute_position().x - bar.absolute_position().x).abs() < 0.6,
+            "the ticks start where the list starts"
+        );
+        assert_eq!(bar.size().height, 26.0);
+        let (tick_left, body_left) = (ticks[0].absolute_position().x, body.absolute_position().x);
+        assert!(
+            (tick_left - body_left).abs() < 0.6,
+            "{tick_left} {body_left}"
+        );
+        let right = |element: &ElementHandle| element.absolute_position().x + element.size().width;
+        assert!((right(&ticks[0]) - right(&body)).abs() < 0.6);
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let toggled = seen.clone();
+        state.on_toggle_source(move |index| toggled.borrow_mut().push(index));
+        ticks[0].mock_single_click(PointerEventButton::Left);
+        settle();
+        assert_eq!(*seen.borrow(), [2]);
     }
 
     #[test]

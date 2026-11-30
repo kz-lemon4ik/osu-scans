@@ -205,12 +205,11 @@ pub struct PlayerSummary {
     pub unranked: String,
 }
 
-fn loved_gain(scan: &SavedScan) -> String {
+pub fn loved_gain(scan: &SavedScan) -> String {
     let Some(top) = scan.potential.as_ref().filter(|top| !top.extras.is_empty()) else {
         return String::new();
     };
     let sources = Sources {
-        ranked: true,
         loved: true,
         ..Sources::default()
     };

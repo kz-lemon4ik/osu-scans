@@ -486,7 +486,7 @@ mod tests {
     use jiff::tz::TimeZone;
     use osu_scans_app::history::{SavedScan, VERSION};
     use osu_scans_app::pipeline::PotentialResult;
-    use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
+    use osu_scans_app::rows::{Hits, LostRow, PotentialRow};
     use osu_scans_core::grade::Grade;
     use osu_scans_core::maps::MapStatus;
     use slint::Model;
@@ -500,7 +500,7 @@ mod tests {
     use crate::milestones_panel::Sheet;
     use crate::milestones_panel::tests::{detailed, first};
     use crate::share::milestones::Scale;
-    use crate::table::{Tab, Table};
+    use crate::table::{Source, Tab, Table};
 
     fn sheet(scale: Scale, then: f64, now: f64) -> Sheet {
         let mut first = detailed(&first(4242));
@@ -658,15 +658,16 @@ mod tests {
             online: Vec::new(),
             extras: Vec::new(),
         });
-        let table = Table::in_zone(&scan, &TimeZone::UTC);
-        let shown = row(&table.rows(Tab::Top)[0]);
+        let mut table = Table::in_zone(&scan, &TimeZone::UTC);
+        table.toggle(Tab::UnrankedTop, Source::Lost);
+        let shown = row(&table.rows(Tab::UnrankedTop)[0]);
         assert_eq!(
             (shown.status_icon, shown.status_tip.as_str()),
             (1, "Ranked")
         );
         assert_eq!(shown.sub_red, "\u{2212}20.0 pp");
         assert!(shown.lost);
-        foot(&table, Tab::Top).iter().collect()
+        foot(&table, Tab::UnrankedTop).iter().collect()
     }
 
     #[test]
@@ -870,38 +871,16 @@ mod tests {
 
     #[test]
     fn a_lost_row_of_the_top_is_marked_by_its_status_and_tells_its_loss() {
-        let mut scan = saved(vec![LostRow {
-            pp: 415.0,
-            kept_pp: 331.8,
-            beatmap_id: Some(1),
-            ..lost_row()
-        }]);
-        let plain = potential_row(1, 400.0, MapStatus::Ranked);
-        scan.potential = Some(PotentialResult {
-            online: vec![OnlineRow {
-                place: plain.place,
-                pp: plain.pp,
-                weight: plain.weight,
-                weighted: plain.weighted,
-                beatmap_id: 2,
-                beatmapset_id: None,
-                artist: plain.artist,
-                title: plain.title,
-                version: plain.version,
-                creator: plain.creator,
-                mods: plain.mods,
-                accuracy: plain.accuracy,
-                grade: plain.grade,
-                hits: plain.hits,
-                score: plain.score,
-                max_combo: 1,
-                beatmap_md5: None,
-                score_page: None,
-                unix_time: plain.unix_time,
-                played: plain.played,
-            }],
-            ..potential(Vec::new())
-        });
+        let mut scan = saved(Vec::new());
+        let weighted = |place, pp, lost, status, kept_pp| PotentialRow {
+            lost,
+            kept_pp,
+            ..potential_row(place, pp, status)
+        };
+        scan.potential = Some(potential(vec![
+            weighted(1, 415.0, true, MapStatus::Ranked, Some(331.8)),
+            weighted(2, 400.0, false, MapStatus::Ranked, None),
+        ]));
         let table = Table::in_zone(&scan, &TimeZone::UTC);
         let rows = table.rows(Tab::Top);
         let (lost, plain) = (row(&rows[0]), row(&rows[1]));

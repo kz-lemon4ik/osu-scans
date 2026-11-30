@@ -564,7 +564,6 @@ fn a_lost_play_on_a_loved_map_counts_only_with_the_loved_plays() {
         &result,
         &[],
         Sources {
-            ranked: true,
             loved: true,
             ..Sources::default()
         },

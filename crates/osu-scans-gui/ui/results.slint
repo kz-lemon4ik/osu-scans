@@ -451,70 +451,6 @@ component RowView inherits Rectangle {
     }
 }
 
-component SourceToggle inherits Rectangle {
-    in property <SourceChip> chip;
-    callback clicked;
-    height: 30px;
-    width: row.preferred-width + 16px;
-    border-radius: 7px;
-    background: ta.pressed ? #00000026 : ta.has-hover ? #ffffff0a : #ffffff00;
-    animate background { duration: 120ms; }
-    KeyFocus {
-        radius: 7px;
-        press => {
-            root.clicked();
-        }
-    }
-    row := HorizontalLayout {
-        x: 8px;
-        spacing: 8px;
-        alignment: center;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 5px;
-                border-width: 2px;
-                border-color: root.chip.on ? T.acc : T.togb;
-                background: root.chip.on ? T.acc : T.field;
-                animate background, border-color { duration: 150ms; }
-                if root.chip.on: Image {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    width: 11px;
-                    height: 11px;
-                    source: @image-url("../assets/i-check.svg");
-                    colorize: T.ink;
-                    image-fit: contain;
-                }
-            }
-        }
-        Text {
-            accessible-role: none;
-            text: root.chip.label;
-            color: root.chip.on || ta.has-hover ? #ffffff : T.meta;
-            font-size: T.text-meta;
-            font-weight: 500;
-            vertical-alignment: center;
-            animate color { duration: 120ms; }
-        }
-    }
-    ta := TouchArea {
-        accessible-role: checkbox;
-        accessible-label: root.chip.label;
-        accessible-checkable: true;
-        accessible-checked: root.chip.on;
-        accessible-action-default => {
-            root.clicked();
-        }
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
 component SourceHint inherits Rectangle {
     in property <SourceChip> chip;
     width: 18px;
@@ -539,29 +475,19 @@ component SourceHint inherits Rectangle {
 }
 
 component SourceBar inherits Rectangle {
-    height: 42px;
-    border-radius: 10px;
-    background: T.row;
+    height: 26px;
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 7px;
-        spacing: 2px;
+        spacing: 20px;
         alignment: start;
-        Text {
-            text: "Count:";
-            color: T.meta;
-            font-size: T.text-meta;
-            vertical-alignment: center;
-        }
         for chip in State.chips: HorizontalLayout {
             alignment: start;
-            VerticalLayout {
-                alignment: center;
-                SourceToggle {
-                    chip: chip;
-                    clicked => {
-                        State.toggle-source(chip.index);
-                    }
+            spacing: 10px;
+            LabeledTick {
+                height: 26px;
+                label: chip.label;
+                checked: chip.on;
+                toggled => {
+                    State.toggle-source(chip.index);
                 }
             }
             if chip.tip != "": VerticalLayout {
@@ -1209,11 +1135,11 @@ export component ResultsPanel inherits Rectangle {
                         }
                     }
                     if State.tab >= 2: Segments {
-                        options: ["Potential Top", State.extras-count != "" ? "All plays \u{b7} " + State.extras-count : "All plays"];
-                        current: State.tab - 2;
+                        options: State.unranked-labels;
+                        current: 3 - State.tab;
                         group: "Unranked PP";
                         picked(index) => {
-                            State.set-tab(index + 2);
+                            State.set-tab(3 - index);
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -1254,12 +1180,12 @@ export component ResultsPanel inherits Rectangle {
                 }
             }
             if root.picker: Rectangle {
-                height: 52px;
+                height: 26px;
                 min-width: 0px;
                 preferred-width: 0px;
                 SourceBar {
                     x: 0px;
-                    y: 10px;
+                    y: 0px;
                     width: root.table-width;
                 }
             }

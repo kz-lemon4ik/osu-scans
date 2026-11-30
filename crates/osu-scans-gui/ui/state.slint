@@ -211,7 +211,6 @@ export global State {
     in-out property <bool> log-open;
     in-out property <bool> has-top;
     in-out property <bool> has-extras;
-    in-out property <string> extras-count;
     in-out property <string> tile-unranked;
     in-out property <[SourceChip]> chips;
     callback toggle-source(int);
@@ -356,6 +355,7 @@ export global State {
     in-out property <string> empty-text;
     in-out property <[string]> tab-labels: ["Lost plays", "Potential Top"];
     in-out property <string> scan-player;
+    in-out property <[string]> unranked-labels: ["All plays", "Potential Top"];
     callback copy-score();
     callback search-changed(string);
     callback select-scan(int);

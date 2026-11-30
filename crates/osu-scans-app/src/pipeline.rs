@@ -647,7 +647,7 @@ pub fn saved(
     include_all: bool,
     player: &Player,
     mut found: Lost,
-    top: Option<PotentialResult>,
+    mut top: Option<PotentialResult>,
 ) -> SavedScan {
     if let Some(top) = &top {
         let online: HashMap<u32, f64> = top
@@ -660,6 +660,9 @@ pub fn saved(
                 row.counted_pp = Some(*pp);
             }
         }
+    }
+    if let Some(top) = top.as_mut() {
+        crate::rows::mark_lost(&mut top.extras, &found.rows);
     }
     SavedScan {
         version: history::VERSION,

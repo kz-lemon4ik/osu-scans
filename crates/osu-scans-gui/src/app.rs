@@ -217,19 +217,6 @@ fn refresh_chips(state: &State, fresh: ModelRc<crate::SourceChip>) {
     }
 }
 
-fn unranked_gain(table: &Table) -> String {
-    if !table.has_extras() {
-        return String::new();
-    }
-    table
-        .gain(Tab::UnrankedTop)
-        .map(|gain| {
-            let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
-            format!("{sign}{}", thousands(gain.abs()))
-        })
-        .unwrap_or_default()
-}
-
 impl Session {
     fn create(window: &MainWindow) -> Rc<Self> {
         let table = Rc::new(RefCell::new(Table::default()));
@@ -1096,12 +1083,7 @@ impl Session {
         }
         state.set_has_top(table.has_top());
         state.set_has_extras(table.has_extras());
-        state.set_extras_count(if table.has_extras() {
-            thousands(table.extras_of(None) as f64).into()
-        } else {
-            "".into()
-        });
-        state.set_tile_unranked(unranked_gain(&table).into());
+        state.set_tile_unranked(crate::share::model::loved_gain(scan).into());
         let tab = self.tab.get();
         if (tab.unranked() && !table.has_extras()) || (tab == Tab::Top && !table.has_top()) {
             self.tab.set(Tab::Lost);
@@ -1968,9 +1950,6 @@ impl Session {
         self.table.borrow_mut().toggle(tab, source);
         self.chosen_sources
             .set(Some(self.table.borrow().all_sources()));
-        self.window
-            .global::<State>()
-            .set_tile_unranked(unranked_gain(&self.table.borrow()).into());
         self.show_rows(tab);
     }
 
@@ -2023,6 +2002,10 @@ impl Session {
         state.set_tab_labels(ModelRc::new(VecModel::from(vec![
             label("Lost plays", table.lost_total()),
             label("Potential Top", table.rows(Tab::Top).len()),
+        ])));
+        state.set_unranked_labels(ModelRc::new(VecModel::from(vec![
+            label("All plays", table.extras_of(None)),
+            label("Potential Top", table.rows(Tab::UnrankedTop).len()),
         ])));
     }
 
@@ -6046,7 +6029,16 @@ mod tests {
                 ("Practice".to_owned(), false),
             ]
         );
-        assert_eq!(state.get_extras_count(), "3");
+        let tabs = |state: &State| {
+            let labels = state.get_unranked_labels();
+            (0..labels.row_count())
+                .map(|index| labels.row_data(index).unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            tabs(&state),
+            ["All plays \u{b7} 3", "Potential Top \u{b7} 1"]
+        );
         state.invoke_set_tab(3);
         assert_eq!(
             labels(&state),
@@ -6064,8 +6056,19 @@ mod tests {
             "the switches stay, only their state changes"
         );
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
-        assert_eq!(state.get_tile_unranked(), "+685");
+        assert_eq!(state.get_tile_unranked(), "+300");
         assert_eq!(state.get_summary_unranked(), "+300");
+        for tab in [2, 3] {
+            state.invoke_set_tab(tab);
+            for source in [2, 3, 4] {
+                state.invoke_toggle_source(source);
+                assert_eq!(state.get_tile_unranked(), "+300");
+            }
+            for source in [2, 3, 4] {
+                state.invoke_toggle_source(source);
+            }
+        }
+        state.invoke_set_tab(2);
         assert!(labels(&state)[2].1);
         session.show_scan(0, None, &scan);
         assert_eq!(state.get_tab(), 2);
