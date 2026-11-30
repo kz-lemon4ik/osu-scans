@@ -340,6 +340,7 @@ mod tests {
                 potential_accuracy: 98.0,
                 global_rank: Some(1),
                 lost_in_top: 0,
+                extras_counted: false,
                 rows: Vec::new(),
                 online: rows,
                 extras: Vec::new(),

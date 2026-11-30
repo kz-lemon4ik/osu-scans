@@ -383,6 +383,7 @@ fn render_all_writes_three_pngs_of_the_right_size() {
         potential_accuracy: 98.1,
         global_rank: Some(1234),
         lost_in_top: 2,
+        extras_counted: false,
         rows: (1..=12)
             .map(|place| weighted(place, place == 3 || place == 9))
             .collect(),
@@ -437,6 +438,7 @@ fn render_all_writes_three_pngs_of_the_right_size() {
                 potential_accuracy: 98.1,
                 global_rank: None,
                 lost_in_top: 0,
+                extras_counted: false,
                 rows: (1..=rows).map(|place| weighted(place, false)).collect(),
                 online: Vec::new(),
                 extras: Vec::new(),

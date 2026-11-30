@@ -756,6 +756,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 2,
+            extras_counted: false,
             rows: vec![
                 place(400.0, false, 99),
                 place(321.5, true, 11),

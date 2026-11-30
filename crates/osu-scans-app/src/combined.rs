@@ -258,6 +258,7 @@ mod tests {
             potential_accuracy: 97.5,
             global_rank: None,
             lost_in_top: 1,
+            extras_counted: false,
             rows: Vec::new(),
             online: vec![online(1, 1, 300.0), online(2, 2, 200.0)],
             extras: vec![

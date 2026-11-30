@@ -2753,6 +2753,24 @@ mod tests {
     }
 
     #[test]
+    fn the_unranked_tile_says_to_scan_again_only_when_that_would_help() {
+        let (window, _calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_connected(true);
+        state.set_has_results(true);
+        state.set_history_ready(true);
+        let shown = |label: &str| ElementHandle::find_by_accessible_label(&window, label).count();
+        settle();
+        assert_eq!((shown("scan again"), shown("none played")), (1, 0));
+        state.set_extras_counted(true);
+        settle();
+        assert_eq!((shown("scan again"), shown("none played")), (0, 1));
+        state.set_has_extras(true);
+        settle();
+        assert_eq!((shown("scan again"), shown("none played")), (0, 0));
+    }
+
+    #[test]
     fn a_scan_without_milestones_says_to_scan_again_on_its_tile() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();

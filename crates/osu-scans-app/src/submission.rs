@@ -24,6 +24,9 @@ pub fn fitted(scan: &SavedScan) -> Result<(Vec<u8>, usize)> {
 fn sized(scan: &SavedScan, limit: usize) -> Result<(Vec<u8>, usize)> {
     let mut sent = scan.clone();
     sent.profile = None;
+    if let Some(top) = sent.potential.as_mut() {
+        top.extras_counted = false;
+    }
     let all = sent.potential.as_ref().map_or(0, |top| top.extras.len());
     let whole = encoded(&sent)?;
     if whole.len() <= limit || all == 0 {
@@ -112,6 +115,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 0,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: (1..=count)
@@ -140,6 +144,10 @@ mod tests {
     #[test]
     fn the_upload_limit_is_the_servers_4_mib() {
         assert_eq!(MAX_BODY, 4 * 1024 * 1024);
+        let mut counted = with_extras(3);
+        counted.potential.as_mut().unwrap().extras_counted = true;
+        let (bytes, _) = fitted(&counted).unwrap();
+        assert!(!String::from_utf8(bytes).unwrap().contains("extras_counted"));
         assert_eq!(fitted(&with_extras(3)).unwrap().1, 0);
     }
 
@@ -212,6 +220,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 1,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: vec![extra(1, 300.0), extra(2, 200.0)],

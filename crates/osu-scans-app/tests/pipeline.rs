@@ -508,6 +508,7 @@ fn potential_merges_the_fake_online_top() {
     );
     assert_eq!(result.lost_in_top, 1);
     assert!(result.extras.is_empty());
+    assert!(result.extras_counted);
     assert_eq!(result.online.len(), 2);
     assert_eq!(result.current_pp, 1000.0);
     assert!(result.potential_pp > 0.0);
@@ -1247,6 +1248,7 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
         potential_accuracy: 98.6,
         global_rank: Some(12),
         lost_in_top: 1,
+        extras_counted: false,
         rows: Vec::new(),
         online: vec![online_row(5, 260.0)],
         extras: vec![

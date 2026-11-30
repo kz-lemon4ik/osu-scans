@@ -339,6 +339,7 @@ mod tests {
             potential_accuracy: 98.07,
             global_rank: rank,
             lost_in_top: 3,
+            extras_counted: false,
             rows,
             online: Vec::new(),
             extras: Vec::new(),

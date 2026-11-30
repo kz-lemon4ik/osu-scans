@@ -556,6 +556,12 @@ impl Table {
             .is_some_and(|counted| !counted.potential.extras.is_empty())
     }
 
+    pub fn extras_counted(&self) -> bool {
+        self.counted
+            .as_ref()
+            .is_some_and(|counted| counted.potential.extras_counted)
+    }
+
     pub fn extras_of(&self, source: Option<Source>) -> usize {
         self.counted.as_ref().map_or(0, |counted| {
             counted
@@ -1477,6 +1483,7 @@ mod tests {
             potential_accuracy: 98.78,
             global_rank: Some(14_856),
             lost_in_top: 1,
+            extras_counted: false,
             rows: vec![weighted(1, 400.0, true), weighted(2, 380.0, false)],
             online: vec![online(1, 380.0)],
             extras: vec![
@@ -1615,6 +1622,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 0,
+            extras_counted: false,
             rows: Vec::new(),
             online: vec![online(1, 380.0)],
             extras: vec![play, other],
@@ -1645,6 +1653,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 0,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: vec![extra(1, 0, 300.0, Extra::Unranked)],

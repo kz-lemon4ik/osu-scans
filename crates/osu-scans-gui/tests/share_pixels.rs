@@ -407,6 +407,7 @@ fn synthetic_scan() -> SavedScan {
             potential_accuracy: 98.1,
             global_rank: Some(1234),
             lost_in_top: 1,
+            extras_counted: false,
             rows: (1..=12).map(weighted).collect(),
             online: Vec::new(),
             extras: Vec::new(),

@@ -542,6 +542,7 @@ fn fake_scan(unicode: bool) -> SavedScan {
             potential_accuracy: 97.95,
             global_rank: Some(14_856),
             lost_in_top: 2,
+            extras_counted: false,
             rows,
             online,
             extras: Vec::new(),

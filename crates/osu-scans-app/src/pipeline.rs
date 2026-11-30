@@ -115,6 +115,8 @@ pub struct PotentialResult {
     pub potential_accuracy: f64,
     pub global_rank: Option<u32>,
     pub lost_in_top: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extras_counted: bool,
     pub rows: Vec<PotentialRow>,
     pub online: Vec<OnlineRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -730,6 +732,7 @@ pub fn potential(
         potential_accuracy: result.accuracy,
         global_rank: player.global_rank,
         lost_in_top: result.lost_in_top,
+        extras_counted: true,
         rows: potential_rows(&result, &scores, found, &lost, catalog),
         online: online_rows(&scores),
         extras,

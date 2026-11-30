@@ -1083,6 +1083,7 @@ impl Session {
         }
         state.set_has_top(table.has_top());
         state.set_has_extras(table.has_extras());
+        state.set_extras_counted(table.extras_counted());
         state.set_tile_unranked(crate::share::model::loved_gain(scan).into());
         let tab = self.tab.get();
         if (tab.unranked() && !table.has_extras()) || (tab == Tab::Top && !table.has_top()) {
@@ -4543,6 +4544,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 0,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: Vec::new(),
@@ -4596,6 +4598,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 0,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: vec![
@@ -5169,6 +5172,7 @@ mod tests {
                 potential_accuracy: 98.0,
                 global_rank: Some(500),
                 lost_in_top: 0,
+                extras_counted: false,
                 rows: Vec::new(),
                 online: Vec::new(),
                 extras: Vec::new(),
@@ -5215,6 +5219,7 @@ mod tests {
             potential_accuracy: 97.9,
             global_rank: Some(14_856),
             lost_in_top: 3,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: Vec::new(),
@@ -6073,8 +6078,15 @@ mod tests {
         session.show_scan(0, None, &scan);
         assert_eq!(state.get_tab(), 2);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
+        assert!(!state.get_extras_counted());
+        let mut none = extras_scan();
+        let top = none.potential.as_mut().unwrap();
+        top.extras.clear();
+        top.extras_counted = true;
+        session.show_scan(0, None, &none);
+        assert!(!state.get_has_extras() && state.get_extras_counted());
         session.show_scan(0, None, &saved_scan());
-        assert!(!state.get_has_extras());
+        assert!(!state.get_has_extras() && !state.get_extras_counted());
         assert_eq!(state.get_tile_unranked(), "");
         assert_eq!(state.get_summary_unranked(), "");
         assert_eq!(state.get_tab(), 0);
@@ -6654,6 +6666,7 @@ mod tests {
             potential_accuracy: 98.0,
             global_rank: None,
             lost_in_top: 2,
+            extras_counted: false,
             rows: vec![place(321.5, 11), place(200.0, 12)],
             online: Vec::new(),
             extras: Vec::new(),
@@ -7048,6 +7061,7 @@ mod tests {
             potential_accuracy: 97.95,
             global_rank: Some(14_856),
             lost_in_top: 3,
+            extras_counted: false,
             rows: Vec::new(),
             online: Vec::new(),
             extras: Vec::new(),
