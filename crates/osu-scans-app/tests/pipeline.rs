@@ -12,7 +12,7 @@ use osu_scans_app::pipeline::{
     Api, Event, Lost, PlayerLookup, PotentialResult, Source, Step, fill_set_ids, find,
     load_catalog, lost, potential, read, refresh_statuses, saved, unix_now,
 };
-use osu_scans_app::rows::{Hits, LostRow, OnlineRow};
+use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
 use osu_scans_app::setup;
 use osu_scans_app::timeline::Profile;
 use osu_scans_app::timings::Timings;
@@ -1216,6 +1216,30 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
         ranked: 2,
         before_cutoff: 0,
     };
+    let gone = &found.rows[1];
+    let uncounted = PotentialRow {
+        place: 1,
+        pp: gone.pp,
+        weight: 0.0,
+        weighted: 0.0,
+        lost: false,
+        beatmap_id: 6,
+        beatmapset_id: None,
+        artist: String::new(),
+        title: String::new(),
+        version: String::new(),
+        creator: String::new(),
+        mods: String::new(),
+        accuracy: 98.0,
+        unix_time: gone.unix_time,
+        played: String::new(),
+        hits: gone.hits,
+        score: u64::from(gone.score),
+        grade: gone.grade,
+        status: MapStatus::Loved,
+        kept_pp: None,
+        extra: Some(Extra::Loved),
+    };
     let top = PotentialResult {
         current_pp: 1000.0,
         potential_pp: 1090.0,
@@ -1225,7 +1249,13 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
         lost_in_top: 1,
         rows: Vec::new(),
         online: vec![online_row(5, 260.0)],
-        extras: Vec::new(),
+        extras: vec![
+            uncounted.clone(),
+            PotentialRow {
+                unix_time: gone.unix_time + 1,
+                ..uncounted
+            },
+        ],
     };
     let scan = saved(
         &source(Path::new("/osu"), None),
@@ -1236,6 +1266,13 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
     );
     assert_eq!(scan.lost[0].counted_pp, Some(260.0));
     assert_eq!(scan.lost[1].counted_pp, Some(220.0));
+    let marks: Vec<_> = scan
+        .potential
+        .iter()
+        .flat_map(|top| &top.extras)
+        .map(|row| (row.lost, row.kept_pp))
+        .collect();
+    assert_eq!(marks, [(true, Some(220.0)), (false, None)]);
 }
 
 #[test]
