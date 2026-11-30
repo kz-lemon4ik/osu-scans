@@ -362,7 +362,7 @@ component Profile inherits HorizontalLayout {
             }
         }
         if State.has-results && (State.summary-lost != "" || State.summary-earned != ""): HorizontalLayout {
-            spacing: State.summary-unranked != "" ? 18px : 26px;
+            spacing: State.summary-unranked != "" ? 14px : 26px;
             alignment: start;
             if State.summary-earned != "": SummaryStat {
                 value: State.summary-earned;

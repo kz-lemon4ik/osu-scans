@@ -1781,6 +1781,43 @@ mod tests {
     }
 
     #[test]
+    fn the_card_shows_the_earned_pp_the_reworks_unranked_pp_and_lost_pp_in_this_order() {
+        let (window, _calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_connected(true);
+        state.set_has_results(true);
+        state.set_summary_earned("\u{2248}12,345".into());
+        state.set_summary_unranked("12,345".into());
+        state.set_summary_lost("12,345.6".into());
+        state.set_summary_reworks("\u{2248}\u{2212}1,234".into());
+        settle();
+        let card = ElementHandle::find_by_element_type_name(&window, "AccountCard")
+            .next()
+            .unwrap();
+        let places: Vec<(f32, f32)> = ["earned", "reworks", "unranked", "lost"]
+            .iter()
+            .map(|label| {
+                let found = card
+                    .query_descendants()
+                    .match_predicate({
+                        let label = (*label).to_owned();
+                        move |found| found.accessible_label().as_deref() == Some(label.as_str())
+                    })
+                    .find_all();
+                assert_eq!(found.len(), 1, "{label}");
+                let left = found[0].absolute_position().x;
+                (left, left + found[0].size().width)
+            })
+            .collect();
+        assert!(
+            places.windows(2).all(|two| two[0].1 < two[1].0),
+            "{places:?}"
+        );
+        let edge = card.absolute_position().x + card.size().width;
+        assert!(places[3].1 <= edge - 26.0, "{places:?} of {edge}");
+    }
+
+    #[test]
     fn the_card_shows_rank_and_pp_only_until_a_scan_gives_its_numbers() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();
@@ -1877,12 +1914,19 @@ mod tests {
         i_slint_backend_testing::init_no_event_loop();
         let badge = crate::ShareBadge::new().unwrap();
         badge.set_earned("9,083".into());
+        badge.set_unranked("12".into());
         badge.set_lost("54.2".into());
         badge.set_reworks("\u{2212}604".into());
         badge.show().unwrap();
         settle();
         let found = |label: &'static str| ElementHandle::find_by_accessible_label(&badge, label);
-        for label in ["peak", "peak pp", "lost pp", "pp from reworks"] {
+        for label in [
+            "peak",
+            "peak pp",
+            "Unranked PP",
+            "lost pp",
+            "pp from reworks",
+        ] {
             assert_eq!(found(label).count(), 0, "{label}");
         }
         let place = |label: &'static str| {
@@ -1894,8 +1938,10 @@ mod tests {
         };
         let line = || ElementHandle::find_by_element_type_name(&badge, "NumbersLine");
         let x = line().next().unwrap().absolute_position().x;
-        let [earned, reworks, lost] = ["earned", "reworks", "lost"].map(place);
-        assert!(earned.1 < reworks.0 && reworks.1 < x && x < lost.0);
+        let [earned, reworks, unranked, lost] =
+            ["earned", "reworks", "unranked", "lost"].map(place);
+        assert!(earned.1 < reworks.0 && reworks.1 < x);
+        assert!(x < unranked.0 && unranked.1 < lost.0);
         badge.set_earned("".into());
         badge.set_reworks("".into());
         settle();
@@ -1910,6 +1956,7 @@ mod tests {
         state.set_has_results(true);
         state.set_summary_earned("9,083".into());
         state.set_summary_reworks("\u{2212}604".into());
+        state.set_summary_unranked("12".into());
         state.set_summary_lost("54.2".into());
         settle();
         let find = |label: &str| {
@@ -1920,7 +1967,8 @@ mod tests {
         let left = |label: &str| find(label).absolute_position().x;
         let line = || ElementHandle::find_by_element_type_name(&window, "NumbersLine");
         let x = line().next().unwrap().absolute_position().x;
-        assert!(left("earned") < left("reworks") && left("reworks") < x && x < left("lost"));
+        assert!(left("earned") < left("reworks") && left("reworks") < x);
+        assert!(x < left("unranked") && left("unranked") < left("lost"));
         let value = find("9,083");
         window
             .window()

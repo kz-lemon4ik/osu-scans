@@ -6022,7 +6022,7 @@ mod tests {
         session.show_scan(0, None, &scan);
         assert!(state.get_has_extras());
         assert_eq!(state.get_tile_unranked(), "+300");
-        assert_eq!(state.get_summary_unranked(), "+300");
+        assert_eq!(state.get_summary_unranked(), "300");
         state.invoke_set_tab(2);
         assert_eq!(state.get_tab(), 2);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 1);
@@ -6062,7 +6062,7 @@ mod tests {
         );
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
         assert_eq!(state.get_tile_unranked(), "+300");
-        assert_eq!(state.get_summary_unranked(), "+300");
+        assert_eq!(state.get_summary_unranked(), "300");
         for tab in [2, 3] {
             state.invoke_set_tab(tab);
             for source in [2, 3, 4] {
