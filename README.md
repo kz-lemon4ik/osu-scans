@@ -116,7 +116,7 @@ The cross next to an older scan, or "Delete older scans" at the bottom of the li
 
 ## Hall of Copium
 
-Published scans go to the Hall of Copium on [osu.scans.moe](https://osu.scans.moe/rankings). Its Reworks top ranks players by the pp all the reworks together took from them or gave, and its Lost top by the pp their lost plays would bring, with single plays ranked by the pp they lost on one map; Loved and Unranked come in the next version. Every player has a page with the lost plays, the Milestones, the Potential Top and the lost plays fixed since. Every published scan is checked against osu!, and the Lost top shows whether the check passed.
+Published scans go to the Hall of Copium on [osu.scans.moe](https://osu.scans.moe/rankings). Its Reworks top ranks players by the pp all the reworks together took from them or gave, and its Lost top by the pp their lost plays would bring, with single plays ranked by the pp they lost on one map. Loved and Unranked rank by the pp those plays would bring. Every player has a page with the lost plays, the Milestones, the Potential Top and the lost plays fixed since. Every published scan is checked against osu!, and the Lost top shows whether the check passed.
 
 <p align="center"><img src="docs/images/site-profile.webp" width="900" alt="A player's page on the website: the player summary, the milestones and the lost plays"></p>
 
