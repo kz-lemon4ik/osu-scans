@@ -80,6 +80,7 @@ pub struct MilestonePlay {
     pub note: String,
     pub loved: bool,
     pub overweighted: bool,
+    pub unranked: bool,
     pub fair: bool,
     pub first: Option<Box<SavedFirst>>,
 }
@@ -172,6 +173,10 @@ pub fn cover_keys(timeline: &SavedTimeline) -> Vec<CoverKey> {
         &stars.now_loved,
         &stars.then_loved_strict,
         &stars.now_loved_strict,
+        &stars.then_unranked,
+        &stars.now_unranked,
+        &stars.then_unranked_strict,
+        &stars.now_unranked_strict,
     ]
     .into_iter()
     .flat_map(|kind| {
@@ -447,6 +452,10 @@ fn card(
         note: note(play, zone),
         loved: play.details.as_ref().is_some_and(|details| details.loved),
         overweighted: play.overweighted,
+        unranked: play
+            .details
+            .as_ref()
+            .is_some_and(|details| details.unranked),
         fair: false,
         first: Some(Box::new(play.clone())),
     }
@@ -1022,6 +1031,7 @@ mod tests {
             grade: Grade::S,
             score_page: Some("osu/77".to_owned()),
             loved: false,
+            unranked: false,
             without: None,
         }));
         first
@@ -1129,6 +1139,35 @@ mod tests {
     }
 
     #[test]
+    fn the_covers_of_every_list_of_stars_are_asked_for() {
+        let mut shown = timeline();
+        let stars = &mut shown.stars;
+        let lists = [
+            &mut stars.then,
+            &mut stars.now,
+            &mut stars.then_strict,
+            &mut stars.now_strict,
+            &mut stars.then_loved,
+            &mut stars.now_loved,
+            &mut stars.then_loved_strict,
+            &mut stars.now_loved_strict,
+            &mut stars.then_unranked,
+            &mut stars.now_unranked,
+            &mut stars.then_unranked_strict,
+            &mut stars.now_unranked_strict,
+        ];
+        let mut asked = Vec::new();
+        for (list, first) in lists.into_iter().zip(1u32..) {
+            list.pass = vec![play(900 + first, 6, JAN_2017, 6.1, 6.2)];
+            asked.push(CoverKey::Set((900 + first) * 10));
+        }
+        let keys = super::cover_keys(&shown);
+        for key in asked {
+            assert!(keys.contains(&key), "{key:?}");
+        }
+    }
+
+    #[test]
     fn the_cover_of_the_first_play_without_overweighted_maps_is_asked_for() {
         let mut shown = timeline();
         let before = super::cover_keys(&shown);
@@ -1160,6 +1199,9 @@ mod tests {
         assert_eq!(shown(&first), (true, true, String::new(), 0));
         first.deleted = true;
         assert_eq!(shown(&first), (true, true, "deleted by osu!".to_owned(), 1));
+        assert!(!lane_of(first.clone(), &[], &[]).plays[0].unranked);
+        first.details.as_mut().unwrap().unranked = true;
+        assert!(lane_of(first, &[], &[]).plays[0].unranked);
     }
 
     #[test]

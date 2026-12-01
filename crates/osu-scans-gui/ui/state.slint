@@ -201,7 +201,10 @@ export global State {
     in-out property <bool> has-strict-stars;
     in-out property <bool> stars-loved;
     in-out property <bool> has-loved-stars;
+    in-out property <bool> stars-unranked;
+    in-out property <bool> has-unranked-stars;
     callback stars-loved-picked(bool);
+    callback stars-unranked-picked(bool);
     callback stars-strict-picked(bool);
     in-out property <[ShareMilestoneLane]> history-star-lanes;
     in-out property <[BestItem]> history-star-best;

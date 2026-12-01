@@ -47,9 +47,10 @@ component CornerMark inherits Rectangle {
 export component CornerMarks inherits HorizontalLayout {
     in property <bool> loved;
     in property <bool> overweighted;
+    in property <bool> unranked;
     in property <bool> fair;
-    out property <length> room: (root.loved ? 18px : 0px) + (root.overweighted ? 18px : 0px) + (root.fair ? 18px : 0px);
-    out property <string> tip: (root.overweighted ? "Overweighted map" : "") + (root.overweighted && root.fair ? ", " : "") + (root.fair ? "First without overweighted" : "") + (root.loved && (root.overweighted || root.fair) ? ", " : "") + (root.loved ? "Loved map" : "");
+    out property <length> room: (root.loved ? 18px : 0px) + (root.overweighted ? 18px : 0px) + (root.fair ? 18px : 0px) + (root.unranked ? 18px : 0px);
+    out property <string> tip: (root.overweighted ? "Overweighted map" : "") + (root.fair ? (root.overweighted ? ", " : "") + "First without overweighted" : "") + (root.unranked ? (root.overweighted || root.fair ? ", " : "") + "Unranked map" : "") + (root.loved ? (root.overweighted || root.fair || root.unranked ? ", " : "") + "Loved map" : "");
     if root.overweighted: CornerMark {
         icon: @image-url("../assets/i-weight.svg");
         tone: T.warn;
@@ -59,6 +60,11 @@ export component CornerMarks inherits HorizontalLayout {
         icon: @image-url("../assets/i-feather.svg");
         tone: #ffffff;
         name: "First without overweighted";
+    }
+    if root.unranked: CornerMark {
+        icon: @image-url("../assets/i-circle-help.svg");
+        tone: T.meta;
+        name: "Unranked map";
     }
     if root.loved: CornerMark {
         icon: @image-url("../assets/i-heart.svg");

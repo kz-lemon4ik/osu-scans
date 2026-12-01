@@ -537,6 +537,7 @@ pub fn lane_items(
                             loved: play.loved,
                             overweighted: play.overweighted,
                             fair: play.fair,
+                            unranked: play.unranked,
                             sheet: sheet(play),
                             mods: ModelRc::new(VecModel::from(
                                 play.mods
@@ -793,10 +794,7 @@ pub fn render_folder(args: &RenderArgs) -> Result<Output> {
         count,
         include_all: scan.include_all,
         show_lost_in_top,
-        stars: StarChoice {
-            strict: settings.strict_stars,
-            loved: settings.loved_stars,
-        },
+        stars: StarChoice::of(&settings),
     };
     use_offscreen_platform()?;
     render_all(&args.folder, &options, args.cached)

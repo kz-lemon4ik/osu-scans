@@ -382,6 +382,7 @@ impl Session {
             state.set_scores_to_show(i32::from(clamped_scores(settings.scores_to_show)));
             state.set_stars_strict(settings.strict_stars);
             state.set_stars_loved(settings.loved_stars);
+            state.set_stars_unranked(settings.unranked_stars);
         }
         self.show_tab(self.tab.get());
         self.bind(&state);
@@ -631,6 +632,16 @@ impl Session {
         }
     }
 
+    fn pick_unranked_stars(&self, unranked: bool) {
+        let state = self.window.global::<State>();
+        state.set_stars_unranked(unranked);
+        self.change_settings(|settings| settings.unranked_stars = unranked);
+        self.redraw_history();
+        if state.get_has_images() {
+            self.draw_images();
+        }
+    }
+
     fn pick_loved_stars(&self, loved: bool) {
         let state = self.window.global::<State>();
         state.set_stars_loved(loved);
@@ -846,6 +857,8 @@ impl Session {
         state.on_stars_strict_picked(move |strict| session.pick_strict_stars(strict));
         let session = self.clone();
         state.on_stars_loved_picked(move |loved| session.pick_loved_stars(loved));
+        let session = self.clone();
+        state.on_stars_unranked_picked(move |unranked| session.pick_unranked_stars(unranked));
         let session = self.clone();
         state.on_history_star_kind_picked(move |kind| {
             session.window.global::<State>().set_history_star_kind(kind);
@@ -4780,6 +4793,7 @@ mod tests {
                 grade: osu_scans_core::grade::Grade::S,
                 score_page: None,
                 loved: false,
+                unranked: false,
                 without: None,
             })),
             ..timeline.firsts_then[0].clone()
@@ -4989,6 +5003,70 @@ mod tests {
         assert_eq!(state.get_score().kept, "Overweighted map");
         state.invoke_open_milestone(plays.row_data(1).unwrap().sheet);
         assert_eq!(state.get_score().kept, "First without overweighted");
+    }
+
+    #[test]
+    fn a_new_start_shows_the_ticks_of_the_last_one() {
+        let _files = files();
+        let (window, session, _root) = session(1400.0);
+        let ticks = |strict: bool, loved: bool, unranked: bool| {
+            let path = setup::config_file().unwrap();
+            let settings = setup::Settings {
+                strict_stars: strict,
+                loved_stars: loved,
+                unranked_stars: unranked,
+                ..setup::load_settings(&path)
+            };
+            setup::save_settings(&path, &settings).unwrap();
+            session.setup(&window);
+            let state = window.global::<State>();
+            (
+                state.get_stars_strict(),
+                state.get_stars_loved(),
+                state.get_stars_unranked(),
+            )
+        };
+        assert_eq!(ticks(true, false, false), (true, false, false));
+        assert_eq!(ticks(false, true, false), (false, true, false));
+        assert_eq!(ticks(false, false, true), (false, false, true));
+    }
+
+    #[test]
+    fn the_unranked_star_choice_is_kept_and_redraws_the_stars() {
+        let _files = files();
+        let (_window, session, _root) = session(1400.0);
+        let state = session.window.global::<State>();
+        session.bind_extras(&state);
+        let star = |milestone: u32, then: f64| osu_scans_app::timeline::SavedFirst {
+            milestone,
+            then,
+            now: then,
+            ..small_timeline().firsts_then[0].clone()
+        };
+        let mut timeline = small_timeline();
+        timeline.stars.then.pass = vec![star(5, 5.2)];
+        timeline.stars.now.pass = timeline.stars.then.pass.clone();
+        let mut scan = saved_scan();
+        scan.timeline = Some(timeline.clone());
+        session.show_scan(0, None, &scan);
+        assert!(!state.get_has_unranked_stars());
+        timeline.stars.then_unranked.pass = vec![star(6, 6.1)];
+        timeline.stars.now_unranked.pass = timeline.stars.then_unranked.pass.clone();
+        scan.timeline = Some(timeline);
+        session.show_scan(0, None, &scan);
+        assert!(state.get_has_unranked_stars());
+        assert!(!state.get_stars_unranked());
+        assert_eq!(state.get_history_star_lanes().row_count(), 1);
+        state.invoke_stars_unranked_picked(true);
+        assert!(state.get_stars_unranked());
+        assert_eq!(state.get_history_star_lanes().row_count(), 2);
+        assert!(setup::load_settings(&setup::config_file().unwrap()).unranked_stars);
+        state.invoke_stars_unranked_picked(false);
+        assert_eq!(state.get_history_star_lanes().row_count(), 1);
+        assert!(!setup::load_settings(&setup::config_file().unwrap()).unranked_stars);
+        scan.timeline = None;
+        session.show_scan(0, None, &scan);
+        assert!(!state.get_has_unranked_stars());
     }
 
     #[test]

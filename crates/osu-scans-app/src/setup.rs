@@ -35,6 +35,7 @@ pub struct Settings {
     pub terms_reported: Option<String>,
     pub strict_stars: bool,
     pub loved_stars: bool,
+    pub unranked_stars: bool,
     pub version_seen: Option<String>,
 }
 
@@ -54,6 +55,7 @@ impl Default for Settings {
             terms_reported: None,
             strict_stars: false,
             loved_stars: false,
+            unranked_stars: false,
             version_seen: None,
         }
     }

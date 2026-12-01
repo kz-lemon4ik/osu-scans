@@ -63,6 +63,8 @@ pub struct FirstDetails {
     pub score_page: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unranked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub without: Option<SavedFirst>,
 }
@@ -127,11 +129,27 @@ pub struct StarMilestones {
     pub then_loved_strict: SavedStars,
     #[serde(default, skip_serializing_if = "SavedStars::is_empty")]
     pub now_loved_strict: SavedStars,
+    #[serde(default, skip_serializing_if = "SavedStars::is_empty")]
+    pub then_unranked: SavedStars,
+    #[serde(default, skip_serializing_if = "SavedStars::is_empty")]
+    pub now_unranked: SavedStars,
+    #[serde(default, skip_serializing_if = "SavedStars::is_empty")]
+    pub then_unranked_strict: SavedStars,
+    #[serde(default, skip_serializing_if = "SavedStars::is_empty")]
+    pub now_unranked_strict: SavedStars,
 }
 
 impl SavedStars {
     pub fn is_empty(&self) -> bool {
         self.pass.is_empty() && self.full_combo.is_empty() && self.perfect.is_empty()
+    }
+
+    pub fn joined(&self, other: &Self) -> Self {
+        Self {
+            pass: earliest(&self.pass, &other.pass),
+            full_combo: earliest(&self.full_combo, &other.full_combo),
+            perfect: earliest(&self.perfect, &other.perfect),
+        }
     }
 
     fn has_loved(&self) -> bool {
@@ -140,6 +158,22 @@ impl SavedStars {
             .flatten()
             .any(|first| first.details.as_ref().is_some_and(|details| details.loved))
     }
+}
+
+fn earliest(base: &[SavedFirst], other: &[SavedFirst]) -> Vec<SavedFirst> {
+    let reached = |first: &SavedFirst| {
+        base.iter()
+            .any(|known| known.milestone >= first.milestone && known.time <= first.time)
+    };
+    let mut found: BTreeMap<u32, &SavedFirst> =
+        base.iter().map(|first| (first.milestone, first)).collect();
+    found.extend(
+        other
+            .iter()
+            .filter(|first| !reached(first))
+            .map(|first| (first.milestone, first)),
+    );
+    found.into_values().cloned().collect()
 }
 
 impl StarMilestones {
@@ -406,7 +440,7 @@ pub fn history<F: Formulas>(
         play.online = play.id >= local.len();
     }
     plays.retain(|play| possible.contains(&play.time));
-    if plays.iter().all(|play| play.early || play.loved) {
+    if plays.iter().all(|play| play.early || !play.gives_pp()) {
         return None;
     }
     let systems = formulas.systems();
@@ -490,6 +524,7 @@ pub fn history<F: Formulas>(
                 grade: grade(&replay.header),
                 score_page: replay.score_page.clone().filter(|_| !first.replaced),
                 loved: first.loved,
+                unranked: first.unranked,
                 without: None,
             })),
         }
@@ -542,11 +577,48 @@ pub fn history<F: Formulas>(
         } else {
             Default::default()
         };
+    let mut stars = StarMilestones {
+        then: saved_stars(&built.stars_then, &|first| named(first, first.time)),
+        now: saved_stars(&built.stars_now, &|first| named(first, now)),
+        then_strict: saved_stars(&built.stars_then_strict, &|first| named(first, first.time)),
+        now_strict: saved_stars(&built.stars_now_strict, &|first| named(first, now)),
+        then_loved,
+        now_loved,
+        then_loved_strict,
+        now_loved_strict,
+        ..StarMilestones::default()
+    };
+    let unranked = [
+        saved_stars(&built.unranked.then, &|first| named(first, first.time)),
+        saved_stars(&built.unranked.now, &|first| named(first, now)),
+        saved_stars(&built.unranked.then_strict, &|first| {
+            named(first, first.time)
+        }),
+        saved_stars(&built.unranked.now_strict, &|first| named(first, now)),
+    ];
+    let ranked = [
+        &stars.then,
+        &stars.now,
+        &stars.then_strict,
+        &stars.now_strict,
+    ];
+    if ranked
+        .iter()
+        .zip(&unranked)
+        .any(|(ranked, unranked)| ranked.joined(unranked) != **ranked)
+    {
+        [
+            stars.then_unranked,
+            stars.now_unranked,
+            stars.then_unranked_strict,
+            stars.now_unranked_strict,
+        ] = unranked;
+    }
     Some(SavedTimeline {
         made_at: now,
         first_play: plays
             .iter()
-            .filter(|play| !play.early)
+            .filter(|play| !play.early && !play.unranked)
             .map(|play| play.time)
             .min(),
         systems,
@@ -565,16 +637,7 @@ pub fn history<F: Formulas>(
             .collect(),
         totals_then: built.totals_then,
         totals_now: built.totals_now,
-        stars: StarMilestones {
-            then: saved_stars(&built.stars_then, &|first| named(first, first.time)),
-            now: saved_stars(&built.stars_now, &|first| named(first, now)),
-            then_strict: saved_stars(&built.stars_then_strict, &|first| named(first, first.time)),
-            now_strict: saved_stars(&built.stars_now_strict, &|first| named(first, now)),
-            then_loved,
-            now_loved,
-            then_loved_strict,
-            now_loved_strict,
-        },
+        stars,
         formulas: built.formulas,
         playcounts: profile.playcounts.to_vec(),
         partial: covered.kind == CoverageKind::Partial,
@@ -1046,6 +1109,137 @@ pub(crate) mod tests {
         assert!(!saved.stars.then_loved_strict.is_empty());
         let without = told(&replays[..1], &catalog);
         assert!(without.stars.now_loved.is_empty() && without.stars.then_loved.is_empty());
+    }
+
+    fn titles(stars: &SavedStars) -> Vec<(u32, String)> {
+        stars
+            .pass
+            .iter()
+            .map(|first| (first.milestone, first.title.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn unranked_plays_are_kept_in_stars_of_their_own() {
+        let replays = [
+            played("a", 150_000, 5_000, "Ranked"),
+            played("g", 600_000, 4_000, "Grave"),
+        ];
+        let catalog = on_maps(&[
+            ("a", 11, MapStatus::Ranked),
+            ("g", 12, MapStatus::Graveyard),
+        ]);
+        let saved = told(&replays, &catalog);
+        let alone = told(&replays[..1], &catalog);
+        let stars = &saved.stars;
+        for side in [
+            &stars.then_unranked,
+            &stars.now_unranked,
+            &stars.then_unranked_strict,
+            &stars.now_unranked_strict,
+        ] {
+            assert!(!side.pass.is_empty());
+            for first in &side.pass {
+                let details = first.details.as_ref().unwrap();
+                assert_eq!((first.title.as_str(), details.unranked), ("Grave", true));
+                assert!(!details.loved);
+            }
+        }
+        assert!(stars.now_loved.is_empty());
+        assert_eq!(
+            super::SavedTimeline {
+                stars: super::StarMilestones {
+                    then_unranked: SavedStars::default(),
+                    now_unranked: SavedStars::default(),
+                    then_unranked_strict: SavedStars::default(),
+                    now_unranked_strict: SavedStars::default(),
+                    ..stars.clone()
+                },
+                ..saved.clone()
+            },
+            alone
+        );
+    }
+
+    #[test]
+    fn unranked_plays_that_are_first_nowhere_leave_the_choice_out() {
+        let replays = [
+            played("a", 600_000, 4_000, "Ranked"),
+            played("g", 150_000, 5_000, "Grave"),
+        ];
+        let catalog = on_maps(&[
+            ("a", 11, MapStatus::Ranked),
+            ("g", 12, MapStatus::Graveyard),
+        ]);
+        let stars = told(&replays, &catalog).stars;
+        for side in [
+            &stars.then_unranked,
+            &stars.now_unranked,
+            &stars.then_unranked_strict,
+            &stars.now_unranked_strict,
+        ] {
+            assert!(side.is_empty());
+        }
+    }
+
+    #[test]
+    fn joined_stars_take_the_earlier_play_and_lose_none() {
+        let catalog = on_maps(&[("a", 11, MapStatus::Ranked)]);
+        let saved = told(&[played("a", 150_000, 5_000, "Ranked")], &catalog);
+        let sample = saved.stars.now.pass[0].clone();
+        let first = |milestone: u32, time: i64, title: &str| super::SavedFirst {
+            milestone,
+            time,
+            title: title.to_owned(),
+            ..sample.clone()
+        };
+        let side = |pass: Vec<super::SavedFirst>| SavedStars {
+            full_combo: pass.clone(),
+            perfect: pass.clone(),
+            pass,
+        };
+        let ranked = side(vec![
+            first(6, 100, "R6"),
+            first(7, 300, "R7"),
+            first(8, 400, "R8"),
+            first(9, 900, "R9"),
+        ]);
+        let grave = side(vec![
+            first(6, 50, "G6"),
+            first(7, 300, "G7"),
+            first(8, 500, "G8"),
+            first(30, 600, "G30"),
+        ]);
+        let expected = [(6, "G6"), (7, "R7"), (8, "R8"), (9, "R9"), (30, "G30")]
+            .map(|(milestone, title)| (milestone, title.to_owned()));
+        let both = ranked.joined(&grave);
+        assert_eq!(titles(&both), expected);
+        assert_eq!((&both.full_combo, &both.perfect), (&both.pass, &both.pass));
+        assert_eq!(ranked.joined(&SavedStars::default()), ranked);
+        let jump = side(vec![first(6, 400, "R6")]);
+        let late = side(vec![first(1, 500, "G1"), first(5, 400, "G5")]);
+        assert_eq!(jump.joined(&late), jump);
+        let soon = side(vec![first(1, 300, "G1")]);
+        assert_eq!(
+            titles(&jump.joined(&soon)),
+            [(1, "G1".to_owned()), (6, "R6".to_owned())]
+        );
+    }
+
+    #[test]
+    fn plays_on_unranked_maps_alone_make_no_history() {
+        let replays = [played("g", 600_000, 6_000, "Grave")];
+        let built = history(
+            Path::new("/osu"),
+            &replays,
+            Profile::default(),
+            &on_maps(&[("g", 12, MapStatus::Graveyard)]),
+            &TwoEras,
+            20_000,
+            &mut RatedPlays::default(),
+            &mut |_, _| {},
+        );
+        assert_eq!(built, None);
     }
 
     #[test]

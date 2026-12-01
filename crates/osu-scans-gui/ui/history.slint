@@ -442,6 +442,7 @@ component MilestoneCard inherits Rectangle {
         loved: root.play.loved;
         overweighted: root.play.overweighted;
         fair: root.play.fair;
+        unranked: root.play.unranked;
     }
     if root.play.ring == 3: Text {
         x: 90px;
@@ -595,6 +596,62 @@ component MilestoneCard inherits Rectangle {
         clicked => {
             root.open();
         }
+    }
+}
+
+component StarTicks inherits HorizontalLayout {
+    spacing: 22px;
+    alignment: start;
+    if State.has-strict-stars: LabeledTick {
+        label: "Without EZ, HT and SO";
+        checked: State.stars-strict;
+        toggled(on) => {
+            State.stars-strict-picked(on);
+        }
+    }
+    if State.has-loved-stars: LabeledTick {
+        label: "With Loved";
+        checked: State.stars-loved;
+        toggled(on) => {
+            State.stars-loved-picked(on);
+        }
+    }
+    if State.has-unranked-stars: LabeledTick {
+        label: "With Unranked";
+        checked: State.stars-unranked;
+        toggled(on) => {
+            State.stars-unranked-picked(on);
+        }
+    }
+}
+
+component StarChoices inherits Rectangle {
+    property <bool> has-kinds: State.history-star-kinds.length > 1;
+    property <bool> has-ticks: State.has-strict-stars || State.has-loved-stars || State.has-unranked-stars;
+    property <length> kinds-room: root.has-kinds ? kinds.preferred-width + 22px : 0px;
+    property <bool> stacked: root.has-kinds && root.has-ticks && root.kinds-room + ticks.preferred-width > root.width;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: (root.has-kinds || root.has-ticks ? 38px : 0px) + (root.stacked ? 46px : 0px);
+    kinds := Segments {
+        x: 0;
+        y: 0;
+        width: self.preferred-width;
+        height: 38px;
+        visible: root.has-kinds;
+        options: State.history-star-kinds;
+        current: State.history-star-kind;
+        group: "Stars";
+        picked(index) => {
+            State.history-star-kind-picked(index);
+        }
+    }
+    ticks := StarTicks {
+        x: root.stacked ? 0px : root.kinds-room;
+        y: root.stacked ? 46px : 0px;
+        width: self.preferred-width;
+        height: 38px;
     }
 }
 
@@ -1249,33 +1306,8 @@ export component HistoryPanel inherits Rectangle {
                                     }
                                 }
                             }
-                            if State.history-star-kinds.length > 1 || State.has-strict-stars || State.has-loved-stars: Rectangle { height: 16px; }
-                            HorizontalLayout {
-                                spacing: 22px;
-                                alignment: start;
-                                if State.history-star-kinds.length > 1: Segments {
-                                    options: State.history-star-kinds;
-                                    current: State.history-star-kind;
-                                    group: "Stars";
-                                    picked(index) => {
-                                        State.history-star-kind-picked(index);
-                                    }
-                                }
-                                if State.has-strict-stars: LabeledTick {
-                                    label: "Without EZ, HT and SO";
-                                    checked: State.stars-strict;
-                                    toggled(on) => {
-                                        State.stars-strict-picked(on);
-                                    }
-                                }
-                                if State.has-loved-stars: LabeledTick {
-                                    label: "With Loved";
-                                    checked: State.stars-loved;
-                                    toggled(on) => {
-                                        State.stars-loved-picked(on);
-                                    }
-                                }
-                            }
+                            if State.history-star-kinds.length > 1 || State.has-strict-stars || State.has-loved-stars || State.has-unranked-stars: Rectangle { height: 16px; }
+                            StarChoices { }
                             Rectangle { height: 18px; }
                             WindowLanes {
                                 lanes: State.history-star-lanes;

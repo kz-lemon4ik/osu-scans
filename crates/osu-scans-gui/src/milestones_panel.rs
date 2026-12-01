@@ -15,7 +15,7 @@ use crate::share::milestones::{
 };
 use crate::share::rasters::{self, CoverKey};
 use crate::share::render::{lane_items, share_marks};
-use crate::share::stars::{StarChoice, has_loved, has_strict, stars_card};
+use crate::share::stars::{StarChoice, has_loved, has_strict, has_unranked, stars_card};
 use crate::timeline_view::{Bar, TimelineView};
 use crate::{AccountItem, BarItem, BestItem, ChartMedal, ChartTick, CountItem, KpiItem, State};
 
@@ -165,6 +165,7 @@ pub fn milestones(
         state.set_history_star_best(ModelRc::default());
         state.set_has_strict_stars(false);
         state.set_has_loved_stars(false);
+        state.set_has_unranked_stars(false);
         return Vec::new();
     };
     let lanes = lanes_of(
@@ -208,12 +209,14 @@ pub fn milestones(
     )));
     state.set_has_strict_stars(has_strict(timeline));
     state.set_has_loved_stars(has_loved(timeline));
+    state.set_has_unranked_stars(has_unranked(timeline));
     let stars = stars_card(
         timeline,
         zone,
         StarChoice {
             strict: state.get_stars_strict(),
             loved: state.get_stars_loved(),
+            unranked: state.get_stars_unranked(),
         },
     );
     let sections = stars
@@ -499,6 +502,7 @@ pub(crate) mod tests {
                 grade: Grade::S,
                 score_page: Some("osu/77".to_owned()),
                 loved: false,
+                unranked: false,
                 without: None,
             })),
             ..first.clone()

@@ -1837,9 +1837,10 @@ mod tests {
 
     #[test]
     fn the_marks_of_a_play_stand_on_its_picture_too() {
-        const MARKS: [&str; 3] = [
+        const MARKS: [&str; 4] = [
             "Overweighted map",
             "First without overweighted",
+            "Unranked map",
             "Loved map",
         ];
         i_slint_backend_testing::init_no_event_loop();
@@ -1849,6 +1850,7 @@ mod tests {
                 loved: on,
                 overweighted: on,
                 fair: on,
+                unranked: on,
                 ..Default::default()
             }]);
             let plays = crate::ShareMilestones::new().unwrap();
@@ -1870,8 +1872,8 @@ mod tests {
                 )
             })
         };
-        assert_eq!(shown(false), [(0, 0); 3]);
-        assert_eq!(shown(true), [(1, 1); 3]);
+        assert_eq!(shown(false), [(0, 0); 4]);
+        assert_eq!(shown(true), [(1, 1); 4]);
     }
 
     #[test]
@@ -2032,32 +2034,34 @@ mod tests {
 
     #[test]
     fn the_marks_of_a_play_stand_in_the_corner_of_the_card() {
-        const MARKS: [&str; 3] = [
+        const MARKS: [&str; 4] = [
             "Overweighted map",
             "First without overweighted",
+            "Unranked map",
             "Loved map",
         ];
         i_slint_backend_testing::init_no_event_loop();
         let window = milestones_window(1440.0, 900.0);
         let state = window.global::<State>();
-        let card = |loved: bool, overweighted: bool, fair: bool| {
+        let card = |on: bool| {
             lanes_of_cards(vec![ShareMilestonePlay {
                 title: "A title that is far too long for the card it stands on and more".into(),
                 version: "Insane".into(),
-                loved,
-                overweighted,
-                fair,
+                loved: on,
+                overweighted: on,
+                fair: on,
+                unranked: on,
                 beatmap_id: 5,
                 ..Default::default()
             }])
         };
         let find = |label: &str| ElementHandle::find_by_accessible_label(&window, label).next();
-        state.set_history_lanes(card(false, false, false));
+        state.set_history_lanes(card(false));
         settle();
         for label in MARKS {
             assert!(find(label).is_none(), "{label}");
         }
-        state.set_history_lanes(card(true, true, true));
+        state.set_history_lanes(card(true));
         settle();
         let frame = ElementHandle::find_by_element_type_name(&window, "MilestoneCard")
             .next()
@@ -2079,7 +2083,7 @@ mod tests {
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(600));
         assert_eq!(
             tips.get_text(),
-            "Overweighted map, First without overweighted, Loved map"
+            "Overweighted map, First without overweighted, Unranked map, Loved map"
         );
         let title = find("A title that is far too long for the card it stands on and more")
             .filter(|found| found.accessible_role() == Some(AccessibleRole::Text));
@@ -2087,7 +2091,7 @@ mod tests {
             let mark = find(label).unwrap_or_else(|| panic!("no {label}"));
             let place = mark.absolute_position();
             assert!(place.y - top <= 16.0, "{label} {}", place.y - top);
-            assert!(right - (place.x + mark.size().width) <= 58.0, "{label}");
+            assert!(right - (place.x + mark.size().width) <= 76.0, "{label}");
             if let Some(title) = &title {
                 assert!(title.absolute_position().x + title.size().width <= place.x);
             }
@@ -3231,6 +3235,56 @@ mod tests {
         settle();
         click_label(&window, "With Loved");
         assert_eq!(*seen.borrow(), [true, true]);
+    }
+
+    #[test]
+    fn every_star_tick_fits_the_window_and_answers() {
+        i_slint_backend_testing::init_no_event_loop();
+        for width in [650.0, 900.0, 1440.0] {
+            let window = milestones_window(width, 900.0);
+            let state = window.global::<State>();
+            state.set_history_view(2);
+            let kinds: Vec<slint::SharedString> =
+                ["Pass", "Full combo", "Perfect"].map(Into::into).to_vec();
+            state.set_history_star_kinds(ModelRc::new(VecModel::from(kinds)));
+            state.set_has_strict_stars(true);
+            state.set_has_loved_stars(true);
+            state.set_has_unranked_stars(true);
+            let seen = Rc::new(std::cell::Cell::new(false));
+            let picked = seen.clone();
+            state.on_stars_unranked_picked(move |on| picked.set(on));
+            settle();
+            let ticks: Vec<ElementHandle> =
+                ElementHandle::find_by_element_type_name(&window, "LabeledTick").collect();
+            assert_eq!(ticks.len(), 3, "{width}");
+            for tick in &ticks {
+                let end = tick.absolute_position().x + tick.size().width;
+                assert!(end <= width - 16.0, "ends at {end} of {width}");
+            }
+            let kinds = ElementHandle::find_by_element_type_name(&window, "StarChoices")
+                .next()
+                .unwrap()
+                .query_descendants()
+                .match_type_name("Segments")
+                .find_all();
+            assert_eq!(kinds.len(), 1);
+            let shown: Vec<&ElementHandle> = ticks.iter().chain(&kinds).collect();
+            for (at, one) in shown.iter().enumerate() {
+                for two in &shown[at + 1..] {
+                    let (a, b) = (one.absolute_position(), two.absolute_position());
+                    let aside = a.x + one.size().width <= b.x || b.x + two.size().width <= a.x;
+                    let apart = a.y + one.size().height <= b.y || b.y + two.size().height <= a.y;
+                    assert!(
+                        aside || apart,
+                        "at {width}: {a:?} {:?} and {b:?} {:?}",
+                        one.size(),
+                        two.size()
+                    );
+                }
+            }
+            click_label(&window, "With Unranked");
+            assert!(seen.get(), "{width}");
+        }
     }
 
     #[test]

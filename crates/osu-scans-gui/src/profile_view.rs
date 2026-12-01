@@ -242,6 +242,7 @@ pub fn year_lane(rows: &[OnlineRow], year: &str, zone: &TimeZone) -> Option<Lane
                 note: String::new(),
                 loved: false,
                 overweighted: false,
+                unranked: false,
                 fair: false,
                 first: None,
             })

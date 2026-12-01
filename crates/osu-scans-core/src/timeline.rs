@@ -6,8 +6,9 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::ScannedReplay;
-use crate::maps::{MapCatalog, MapStatus};
+use crate::maps::MapCatalog;
 use crate::pp::reference_mod_bits;
+use crate::unranked_pp::{Extra, extra};
 
 pub const MONTH: i64 = 2_629_746;
 
@@ -27,6 +28,20 @@ pub struct TimelinePlay {
     pub early: bool,
     pub online: bool,
     pub loved: bool,
+    pub unranked: bool,
+}
+
+impl TimelinePlay {
+    pub const fn gives_pp(&self) -> bool {
+        !self.loved && !self.unranked
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StarPlays {
+    Ranked,
+    WithLoved,
+    Unranked,
 }
 
 pub struct Eras<'a> {
@@ -56,7 +71,9 @@ pub struct Timeline {
     #[serde(default)]
     pub stars_now_strict: StarFirsts,
     #[serde(default)]
-    pub loved: LovedStars,
+    pub loved: ExtraStars,
+    #[serde(default)]
+    pub unranked: ExtraStars,
     pub formulas: Vec<f64>,
 }
 
@@ -68,7 +85,7 @@ pub struct StarFirsts {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct LovedStars {
+pub struct ExtraStars {
     pub then: StarFirsts,
     pub now: StarFirsts,
     pub then_strict: StarFirsts,
@@ -172,6 +189,8 @@ pub struct FirstPlay {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loved: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unranked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
 }
 
@@ -234,6 +253,17 @@ fn finite(values: Vec<Option<f64>>) -> Vec<Option<f64>> {
 
 const PROGRESS_STEPS: usize = 40;
 
+fn gives_pp(catalog: &MapCatalog, replay: &ScannedReplay) -> bool {
+    catalog
+        .get(&replay.header.beatmap_md5)
+        .is_some_and(|info| info.status.gives_pp())
+}
+
+fn out_of_pp(catalog: &MapCatalog, replay: &ScannedReplay) -> Option<Extra> {
+    let id = replay.beatmap.as_ref()?.metadata.beatmap_id;
+    extra(catalog, &replay.header.beatmap_md5, id).filter(|found| *found != Extra::Practice)
+}
+
 pub fn plays<R: Rater>(
     osu_dir: &Path,
     replays: &[ScannedReplay],
@@ -251,9 +281,7 @@ pub fn plays<R: Rater>(
     }
     let mut by_map: HashMap<&Path, Vec<usize>> = HashMap::new();
     for (index, replay) in replays.iter().enumerate() {
-        let counted = catalog
-            .get(&replay.header.beatmap_md5)
-            .is_some_and(|info| info.status.gives_pp() || info.status == MapStatus::Loved);
+        let counted = gives_pp(catalog, replay) || out_of_pp(catalog, replay).is_some();
         if let (Some(beatmap), Some(_), true) = (&replay.beatmap, replay.pp, counted) {
             by_map.entry(&beatmap.path).or_default().push(index);
         }
@@ -311,10 +339,8 @@ pub fn plays<R: Rater>(
         .filter_map(|(index, rating)| {
             let header = &replays[index].header;
             let time = header.unix_time();
-            let loved = catalog
-                .get(&header.beatmap_md5)
-                .is_some_and(|info| info.status == MapStatus::Loved);
-            (!loved || !rating.odd).then(|| TimelinePlay {
+            let extra = out_of_pp(catalog, &replays[index]);
+            (extra.is_none() || !rating.odd).then(|| TimelinePlay {
                 id: index,
                 md5: header.beatmap_md5.clone(),
                 group: reference_mod_bits(header.mods),
@@ -331,7 +357,8 @@ pub fn plays<R: Rater>(
                     .and_then(|info| info.ranked_at)
                     .is_some_and(|at| time < at),
                 online: false,
-                loved,
+                loved: extra == Some(Extra::Loved),
+                unranked: extra == Some(Extra::Unranked),
             })
         })
         .collect()
@@ -534,7 +561,7 @@ impl<'p> Early<'p> {
     fn of(plays: &'p [TimelinePlay]) -> Self {
         let mut early: Vec<&TimelinePlay> = plays
             .iter()
-            .filter(|play| play.early && !play.loved)
+            .filter(|play| play.early && play.gives_pp())
             .collect();
         early.sort_by_key(|play| (play.time, play.id));
         Self(early)
@@ -598,6 +625,7 @@ fn firsts_of(
                     earlier: early.before(at, milestone, &then_pp),
                     online: play.online,
                     loved: play.loved,
+                    unranked: play.unranked,
                     replaced: keeping.replaced(play),
                 });
             }
@@ -613,7 +641,7 @@ pub fn firsts_without(
 ) -> Vec<FirstPlay> {
     let sorted: Vec<&TimelinePlay> = by_time(plays)
         .into_iter()
-        .filter(|play| !play.loved && !skip(play))
+        .filter(|play| play.gives_pp() && !skip(play))
         .collect();
     let (Some(first), Some(live)) = (sorted.first(), eras.starts.len().checked_sub(1)) else {
         return Vec::new();
@@ -624,8 +652,13 @@ pub fn firsts_without(
 }
 
 pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
-    let every = by_time(plays);
-    let sorted: Vec<&TimelinePlay> = every.iter().copied().filter(|play| !play.loved).collect();
+    let (unranked, every): (Vec<&TimelinePlay>, Vec<&TimelinePlay>) =
+        by_time(plays).into_iter().partition(|play| play.unranked);
+    let sorted: Vec<&TimelinePlay> = every
+        .iter()
+        .copied()
+        .filter(|play| play.gives_pp())
+        .collect();
     let (Some(first), Some(live)) = (sorted.first(), eras.starts.len().checked_sub(1)) else {
         return Timeline::default();
     };
@@ -739,6 +772,7 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
                     earlier: None,
                     online: play.online,
                     loved: play.loved,
+                    unranked: play.unranked,
                     replaced: keeping.replaced(play),
                 });
             }
@@ -762,26 +796,31 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
                 earlier: early.before(play.time, milestone, &|play| rated(play, live)),
                 online: play.online,
                 loved: play.loved,
+                unranked: play.unranked,
                 replaced: keeping.replaced(play),
             });
         }
     }
     let every_event = events_of(&every, eras, first);
-    let star_firsts = |keep: fn(&TimelinePlay) -> bool, with_loved: bool| {
-        let (plays, events) = if with_loved {
-            (&every, &every_event)
-        } else {
-            (&sorted, &events)
+    let unranked_events = unranked
+        .first()
+        .map(|play| events_of(&unranked, eras, play.time.max(eras.from)))
+        .unwrap_or_default();
+    let star_firsts = |keep: fn(&TimelinePlay) -> bool, of: StarPlays| {
+        let (plays, events) = match of {
+            StarPlays::Ranked => (&sorted, &events),
+            StarPlays::WithLoved => (&every, &every_event),
+            StarPlays::Unranked => (&unranked, &unranked_events),
         };
         star_firsts(plays, events, eras, keep, &keeping)
     };
-    let kinds = |with_loved: bool,
+    let kinds = |of: StarPlays,
                  pass: fn(&TimelinePlay) -> bool,
                  full_combo: fn(&TimelinePlay) -> bool,
                  perfect: fn(&TimelinePlay) -> bool| {
-        let (pass_then, pass_now) = star_firsts(pass, with_loved);
-        let (full_combo_then, full_combo_now) = star_firsts(full_combo, with_loved);
-        let (perfect_then, perfect_now) = star_firsts(perfect, with_loved);
+        let (pass_then, pass_now) = star_firsts(pass, of);
+        let (full_combo_then, full_combo_now) = star_firsts(full_combo, of);
+        let (perfect_then, perfect_now) = star_firsts(perfect, of);
         (
             StarFirsts {
                 pass: pass_then,
@@ -795,35 +834,38 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
             },
         )
     };
-    let every_kind = |with_loved: bool| {
+    let every_kind = |of: StarPlays| {
         kinds(
-            with_loved,
+            of,
             |play| !play.no_fail,
             |play| play.full_combo,
             |play| play.perfect,
         )
     };
-    let strict_kinds = |with_loved: bool| {
+    let strict_kinds = |of: StarPlays| {
         kinds(
-            with_loved,
+            of,
             |play| !play.no_fail && !play.easier,
             |play| play.full_combo && !play.no_fail && !play.easier,
             |play| play.perfect && !play.no_fail && !play.easier,
         )
     };
-    let (stars_then, stars_now) = every_kind(false);
-    let (stars_then_strict, stars_now_strict) = strict_kinds(false);
-    let loved = if every.len() > sorted.len() {
-        let (then, now) = every_kind(true);
-        let (then_strict, now_strict) = strict_kinds(true);
-        LovedStars {
+    let (stars_then, stars_now) = every_kind(StarPlays::Ranked);
+    let (stars_then_strict, stars_now_strict) = strict_kinds(StarPlays::Ranked);
+    let extra_stars = |of: StarPlays| {
+        let (then, now) = every_kind(of);
+        let (then_strict, now_strict) = strict_kinds(of);
+        ExtraStars {
             then,
             now,
             then_strict,
             now_strict,
         }
+    };
+    let loved = if every.len() > sorted.len() {
+        extra_stars(StarPlays::WithLoved)
     } else {
-        LovedStars::default()
+        ExtraStars::default()
     };
     let play_times: Vec<i64> = sorted
         .iter()
@@ -859,6 +901,7 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
         stars_then_strict,
         stars_now_strict,
         loved,
+        unranked: extra_stars(StarPlays::Unranked),
         formulas,
     }
 }
@@ -882,11 +925,12 @@ fn star_firsts(
         play: play.id,
         then,
         now,
-        deleted: keeping.deleted(play),
+        deleted: !play.unranked && keeping.deleted(play),
         earlier: None,
         online: play.online,
         loved: play.loved,
-        replaced: keeping.replaced(play),
+        unranked: play.unranked,
+        replaced: !play.unranked && keeping.replaced(play),
     };
     let mut then = Vec::new();
     let mut seen: Vec<&TimelinePlay> = Vec::new();
@@ -1361,6 +1405,14 @@ mod tests {
             early: false,
             online: false,
             loved: false,
+            unranked: false,
+        }
+    }
+
+    fn unranked(play: TimelinePlay) -> TimelinePlay {
+        TimelinePlay {
+            unranked: true,
+            ..play
         }
     }
 
@@ -1471,6 +1523,7 @@ mod tests {
                 earlier: None,
                 online: false,
                 loved: false,
+                unranked: false,
                 replaced: false,
             }]
         );
@@ -1487,6 +1540,7 @@ mod tests {
             earlier: None,
             online: false,
             loved: false,
+            unranked: false,
             replaced: false,
         }
     }
@@ -1599,7 +1653,114 @@ mod tests {
         ] {
             assert_eq!(shown(&stars.pass), both);
         }
-        assert_eq!(without.loved, super::LovedStars::default());
+        assert_eq!(without.loved, super::ExtraStars::default());
+    }
+
+    #[test]
+    fn unranked_plays_reach_stars_of_their_own_and_nothing_else() {
+        let star = |play, stars| starred(play, &[stars], false, false);
+        let grave =
+            |id, score, time, stars| unranked(star(play(id, "g", 0, score, time, &[900.0]), stars));
+        let plays = [
+            grave(0, 300, 50, 2.2),
+            star(play(1, "a", 0, 100, 100, &[150.0]), 3.4),
+            loved(star(play(2, "b", 0, 100, 200, &[900.0]), 4.2)),
+            grave(3, 100, 250, 5.2),
+            star(play(4, "c", 0, 100, 300, &[250.0]), 4.1),
+        ];
+        let timeline = build(&plays, &ONE, &sum);
+        let known = [plays[1].clone(), plays[2].clone(), plays[4].clone()];
+        let without = build(&known, &ONE, &sum);
+        let shown = |firsts: &[FirstPlay]| -> Vec<(u32, usize, bool)> {
+            firsts
+                .iter()
+                .map(|first| (first.milestone, first.play, first.unranked))
+                .collect()
+        };
+        for stars in [
+            &timeline.unranked.then,
+            &timeline.unranked.now,
+            &timeline.unranked.then_strict,
+            &timeline.unranked.now_strict,
+        ] {
+            assert_eq!(
+                shown(&stars.pass),
+                [
+                    (1, 0, true),
+                    (2, 0, true),
+                    (3, 3, true),
+                    (4, 3, true),
+                    (5, 3, true)
+                ]
+            );
+            assert!(
+                stars
+                    .pass
+                    .iter()
+                    .all(|first| !first.deleted && !first.replaced)
+            );
+        }
+        assert_eq!(without.unranked, super::ExtraStars::default());
+        assert_eq!(
+            super::Timeline {
+                unranked: super::ExtraStars::default(),
+                ..timeline
+            },
+            without
+        );
+    }
+
+    #[test]
+    fn only_uploaded_maps_with_honest_stars_are_rated_as_unranked() {
+        struct Odd;
+
+        impl Rater for Odd {
+            type Map = ();
+
+            fn formulas(&self) -> String {
+                "odd".to_owned()
+            }
+
+            fn load(&self, _: &Path) -> Option<()> {
+                Some(())
+            }
+
+            fn rate(&self, _: &(), header: &ReplayHeader) -> Rating {
+                Rating {
+                    pp: vec![Some(1.0)],
+                    stars: vec![Some(12.0)],
+                    max_combo: 100,
+                    odd: header.beatmap_md5.starts_with("odd"),
+                }
+            }
+        }
+
+        let catalog = catalog(&[
+            ("ranked", MapStatus::Ranked, 0),
+            ("odd-grave", MapStatus::Graveyard, 0),
+            ("grave", MapStatus::Graveyard, 0),
+            ("own", MapStatus::Unknown, 0),
+            ("qualified", MapStatus::Qualified, 0),
+            ("loved", MapStatus::Loved, 0),
+        ]);
+        let replays = ["ranked", "odd-grave", "grave", "own", "qualified", "loved"]
+            .map(|md5| replay(md5, 0, 100_000, Some(1.0), 2_000));
+        let rated = plays(
+            Path::new("/osu"),
+            &replays,
+            &catalog,
+            &Odd,
+            &mut RatedPlays::default(),
+            &mut |_, _| {},
+        );
+        let kinds: Vec<(usize, bool, bool)> = rated
+            .iter()
+            .map(|play| (play.id, play.loved, play.unranked))
+            .collect();
+        assert_eq!(
+            kinds,
+            [(0, false, false), (2, false, true), (5, true, false)]
+        );
     }
 
     #[test]
@@ -1662,6 +1823,15 @@ mod tests {
         assert_eq!(
             super::firsts_without(&plays, &ONE, &|_| false),
             build(&plays, &ONE, &sum).firsts_then
+        );
+        let without_pp = [
+            loved(play(3, "l", 0, 100, 10, &[910.0])),
+            unranked(play(4, "g", 0, 100, 20, &[920.0])),
+        ];
+        let every: Vec<_> = plays.iter().chain(&without_pp).cloned().collect();
+        assert_eq!(
+            super::firsts_without(&every, &ONE, &|_| false),
+            super::firsts_without(&plays, &ONE, &|_| false)
         );
     }
 
@@ -1968,6 +2138,7 @@ mod tests {
                 earlier: None,
                 online: false,
                 loved: false,
+                unranked: false,
                 replaced: false,
             }]
         );

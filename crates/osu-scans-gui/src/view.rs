@@ -344,6 +344,8 @@ pub fn milestone_info(sheet: &Sheet, zone: &TimeZone) -> ScoreInfo {
     };
     let (status_icon, status_tip) = if details.loved {
         status_mark(Some(MapStatus::Loved))
+    } else if details.unranked {
+        (0, "Unranked")
     } else {
         (0, "")
     };
@@ -555,6 +557,13 @@ mod tests {
         );
         assert_eq!(shown.weight, "8.60\u{2605} today");
         assert_eq!((shown.status_icon, shown.status_tip.as_str()), (2, "Loved"));
+        let mut grave = sheet(Scale::Stars, 8.256, 8.6);
+        grave.first.details.as_mut().unwrap().unranked = true;
+        let shown = milestone_info(&grave, &TimeZone::UTC);
+        assert_eq!(
+            (shown.status_icon, shown.status_tip.as_str()),
+            (0, "Unranked")
+        );
     }
 
     #[test]

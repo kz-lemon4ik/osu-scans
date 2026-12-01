@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use jiff::tz::TimeZone;
+use osu_scans_app::setup::Settings;
 use osu_scans_app::timeline::{SavedFirst, SavedStars, SavedTimeline};
 
 use crate::share::milestones::{Lane, PER_ROW, Scale, lanes_of};
@@ -47,6 +50,21 @@ pub fn has_strict(timeline: &SavedTimeline) -> bool {
 pub struct StarChoice {
     pub strict: bool,
     pub loved: bool,
+    pub unranked: bool,
+}
+
+impl StarChoice {
+    pub const fn of(settings: &Settings) -> Self {
+        Self {
+            strict: settings.strict_stars,
+            loved: settings.loved_stars,
+            unranked: settings.unranked_stars,
+        }
+    }
+}
+
+pub fn has_unranked(timeline: &SavedTimeline) -> bool {
+    !timeline.stars.then_unranked.is_empty() || !timeline.stars.now_unranked.is_empty()
 }
 
 pub fn has_loved(timeline: &SavedTimeline) -> bool {
@@ -72,11 +90,28 @@ pub fn stars_card(
             [&stars.then_loved, &stars.now_loved],
         )
     };
+    let joining = if strict {
+        [&stars.then_unranked_strict, &stars.now_unranked_strict]
+    } else {
+        [&stars.then_unranked, &stars.now_unranked]
+    };
+    let unranked = choice.unranked && has_unranked(timeline);
     let mut counted = plain.to_vec();
     if loved {
         counted.extend(with_loved);
     }
+    if unranked {
+        counted.extend(joining);
+    }
     let [then, now] = if loved { with_loved } else { plain };
+    let (then, now) = if unranked {
+        (
+            Cow::Owned(then.joined(joining[0])),
+            Cow::Owned(now.joined(joining[1])),
+        )
+    } else {
+        (Cow::Borrowed(then), Cow::Borrowed(now))
+    };
     let kinds = [
         ("Pass", &then.pass, &now.pass),
         ("Full combo", &then.full_combo, &now.full_combo),
@@ -120,16 +155,18 @@ mod tests {
     use osu_scans_app::timeline::{SavedFirst, SavedStars, SavedTimeline, StarMilestones};
     use osu_scans_core::timeline::TimelinePoint;
 
-    use super::{StarChoice, has_loved, stars_card};
+    use super::{StarChoice, has_loved, has_unranked, stars_card};
     use crate::share::milestones::{Lane, Ring};
 
     const ALL: StarChoice = StarChoice {
         strict: false,
         loved: false,
+        unranked: false,
     };
     const STRICT: StarChoice = StarChoice {
         strict: true,
         loved: false,
+        unranked: false,
     };
     const JAN_2017: i64 = 1_483_228_800;
     const DAY: i64 = 86_400;
@@ -331,7 +368,11 @@ mod tests {
         shown.stars.now_loved_strict = pass(4, 5);
         assert!(has_loved(&shown));
         let titles = |strict: bool, loved: bool| {
-            let choice = StarChoice { strict, loved };
+            let choice = StarChoice {
+                strict,
+                loved,
+                unranked: false,
+            };
             let card = stars_card(&shown, &TimeZone::UTC, choice).unwrap();
             card.sections[0].lanes[0].plays[0].title.clone()
         };
@@ -343,6 +384,7 @@ mod tests {
         let choice = StarChoice {
             strict: false,
             loved: true,
+            unranked: false,
         };
         let card = stars_card(&older, &TimeZone::UTC, choice).unwrap();
         assert_eq!(card.sections[0].lanes[0].plays[0].title, "Song 1");
@@ -362,7 +404,11 @@ mod tests {
         shown.stars.then_loved_strict = pass(4, 9.2, 9.1);
         shown.stars.now_loved_strict = pass(4, 9.2, 9.1);
         let best = |timeline: &SavedTimeline, strict: bool, loved: bool| {
-            let choice = StarChoice { strict, loved };
+            let choice = StarChoice {
+                strict,
+                loved,
+                ..ALL
+            };
             let card = stars_card(timeline, &TimeZone::UTC, choice).unwrap();
             card.best_pass
         };
@@ -375,5 +421,126 @@ mod tests {
         assert_eq!(best(&shown, false, false), "10.13\u{2605}");
         shown.stars.now = pass(5, 10.4, 10.3);
         assert_eq!(best(&shown, false, false), "10.40\u{2605}");
+        let unranked = |timeline: &SavedTimeline, loved: bool| {
+            let choice = StarChoice {
+                loved,
+                unranked: true,
+                ..ALL
+            };
+            stars_card(timeline, &TimeZone::UTC, choice)
+                .unwrap()
+                .best_pass
+        };
+        shown.stars.then_unranked = pass(6, 10.05, 10.04);
+        shown.stars.now_unranked = pass(6, 10.05, 10.04);
+        assert_eq!(unranked(&shown, false), "10.40\u{2605}");
+        assert_eq!(unranked(&shown, true), "10.50\u{2605}");
+        shown.stars.then_unranked = pass(6, 10.6, 10.04);
+        assert_eq!(unranked(&shown, false), "10.60\u{2605}");
+        assert_eq!(best(&shown, false, false), "10.40\u{2605}");
+    }
+
+    #[test]
+    fn unranked_plays_join_the_stars_only_when_they_are_asked_for() {
+        let pass = |id: u32, level: u32| SavedStars {
+            pass: vec![star(id, level, 8.2, 8.6)],
+            ..SavedStars::default()
+        };
+        let mut shown = timeline(pass(5, 7), pass(5, 7));
+        assert!(!has_unranked(&shown));
+        shown.stars.then_loved = pass(4, 7);
+        shown.stars.now_loved = pass(4, 7);
+        shown.stars.then_strict = pass(6, 6);
+        shown.stars.now_strict = pass(6, 6);
+        shown.stars.then_unranked = pass(1, 8);
+        assert!(has_unranked(&shown));
+        shown.stars.now_unranked = pass(1, 8);
+        shown.stars.then_unranked_strict = pass(2, 9);
+        shown.stars.now_unranked_strict = pass(2, 9);
+        let titles = |strict: bool, loved: bool, unranked: bool| -> Vec<String> {
+            let choice = StarChoice {
+                strict,
+                loved,
+                unranked,
+            };
+            let card = stars_card(&shown, &TimeZone::UTC, choice).unwrap();
+            card.sections[0]
+                .lanes
+                .iter()
+                .map(|lane| lane.plays[0].title.clone())
+                .collect()
+        };
+        assert_eq!(titles(false, false, false), ["Song 5"]);
+        assert_eq!(titles(false, false, true), ["Song 1", "Song 5"]);
+        assert_eq!(titles(false, true, true), ["Song 1", "Song 4"]);
+        assert_eq!(titles(true, false, true), ["Song 2", "Song 6"]);
+        assert_eq!(titles(true, false, false), ["Song 6"]);
+        let card = stars_card(
+            &shown,
+            &TimeZone::UTC,
+            StarChoice {
+                unranked: true,
+                ..ALL
+            },
+        )
+        .unwrap();
+        assert!(card.subtitle.ends_with("7\u{2605} to 8\u{2605}"));
+    }
+
+    #[test]
+    fn the_pictures_take_the_ticks_of_the_settings() {
+        use osu_scans_app::setup::Settings;
+
+        let ticks = |strict_stars: bool, loved_stars: bool, unranked_stars: bool| {
+            let choice = StarChoice::of(&Settings {
+                strict_stars,
+                loved_stars,
+                unranked_stars,
+                ..Settings::default()
+            });
+            (choice.strict, choice.loved, choice.unranked)
+        };
+        assert_eq!(ticks(true, false, false), (true, false, false));
+        assert_eq!(ticks(false, true, false), (false, true, false));
+        assert_eq!(ticks(false, false, true), (false, false, true));
+    }
+
+    #[test]
+    fn unranked_plays_join_the_first_stars_and_the_ones_of_today() {
+        let pass = |id: u32, level: u32| SavedStars {
+            pass: vec![star(id, level, 8.2, 8.6)],
+            ..SavedStars::default()
+        };
+        let rings = |then: bool, now: bool, strict: bool| -> Vec<Ring> {
+            let mut shown = timeline(pass(5, 7), pass(5, 7));
+            let stars = &mut shown.stars;
+            stars.then_strict = pass(5, 7);
+            stars.now_strict = pass(5, 7);
+            let joining = |on: bool| {
+                if on {
+                    pass(1, 8)
+                } else {
+                    SavedStars::default()
+                }
+            };
+            stars.then_unranked = joining(then);
+            stars.now_unranked = joining(now);
+            stars.then_unranked_strict = joining(then);
+            stars.now_unranked_strict = joining(now);
+            let choice = StarChoice {
+                strict,
+                loved: false,
+                unranked: true,
+            };
+            let card = stars_card(&shown, &TimeZone::UTC, choice).unwrap();
+            let top = &card.sections[0].lanes[0];
+            assert_eq!(top.milestone, 8);
+            top.plays.iter().map(|play| play.ring).collect()
+        };
+        for strict in [false, true] {
+            assert_eq!(rings(true, true, strict), [Ring::Today]);
+            assert_eq!(rings(true, false, strict), [Ring::First, Ring::Missing]);
+            assert_eq!(rings(false, true, strict), [Ring::Today]);
+        }
     }
 }

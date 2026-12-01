@@ -679,6 +679,7 @@ export struct ShareMilestonePlay {
     note: string,
     loved: bool,
     overweighted: bool,
+    unranked: bool,
     fair: bool,
     sheet: int,
 }
@@ -763,6 +764,7 @@ export component MilestonePlayView inherits Rectangle {
         loved: root.play.loved;
         overweighted: root.play.overweighted;
         fair: root.play.fair;
+        unranked: root.play.unranked;
     }
     if root.play.ring == 3: Text {
         x: 76px;
