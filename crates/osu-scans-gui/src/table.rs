@@ -93,7 +93,7 @@ impl Source {
         match self {
             Source::Practice => (
                 "What are practice plays?",
-                "Plays on unranked maps made for training: their difficulty names say practice, training, warm-up, stamina, tapping or test.",
+                "Plays on maps that are not on osu!, like a part of a map saved as a difficulty of its own.",
             ),
             _ => ("", ""),
         }
@@ -1105,6 +1105,16 @@ mod tests {
 
     fn pps(table: &Table) -> Vec<f64> {
         table.rows(Tab::Lost).iter().map(|item| item.pp).collect()
+    }
+
+    #[test]
+    fn practice_is_explained_as_maps_that_are_not_on_osu() {
+        let (name, text) = Source::Practice.about();
+        assert_eq!(name, "What are practice plays?");
+        assert_eq!(
+            text,
+            "Plays on maps that are not on osu!, like a part of a map saved as a difficulty of its own."
+        );
     }
 
     #[test]

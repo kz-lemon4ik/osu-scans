@@ -22,31 +22,16 @@ pub struct ExtraPlay {
     pub play: Play,
 }
 
-pub fn is_practice(version: &str) -> bool {
-    let lower = version.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    words.iter().any(|word| {
-        matches!(
-            *word,
-            "practice" | "training" | "warmup" | "stamina" | "tapping" | "test"
-        )
-    }) || words.windows(2).any(|pair| pair == ["warm", "up"])
-}
-
-pub fn extra(status: MapStatus, version: &str) -> Option<Extra> {
-    match status {
+pub fn extra(catalog: &MapCatalog, md5: &str, id_in_file: Option<u32>) -> Option<Extra> {
+    match catalog.get(md5)?.status {
         MapStatus::Loved => Some(Extra::Loved),
         MapStatus::Ranked | MapStatus::Approved | MapStatus::Qualified => None,
-        MapStatus::Pending | MapStatus::Wip | MapStatus::Graveyard | MapStatus::Unknown => {
-            Some(if is_practice(version) {
-                Extra::Practice
-            } else {
-                Extra::Unranked
-            })
-        }
+        MapStatus::Pending | MapStatus::Wip | MapStatus::Graveyard => Some(Extra::Unranked),
+        MapStatus::Unknown => Some(if catalog.uploaded(md5).unwrap_or(id_in_file.is_some()) {
+            Extra::Unranked
+        } else {
+            Extra::Practice
+        }),
     }
 }
 
@@ -57,10 +42,7 @@ pub fn extra_plays(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<Extra
             continue;
         };
         let md5 = replay.header.beatmap_md5.as_str();
-        let Some(found) = catalog
-            .get(md5)
-            .and_then(|info| extra(info.status, &beatmap.metadata.version))
-        else {
+        let Some(found) = extra(catalog, md5, beatmap.metadata.beatmap_id) else {
             continue;
         };
         if best.get(md5).is_none_or(|(_, _, kept)| pp > *kept) {
@@ -99,9 +81,9 @@ pub fn extra_plays(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<Extra
 mod tests {
     use std::path::PathBuf;
 
-    use osu_formats::{BeatmapMetadata, Mods, ReplayHeader};
+    use osu_formats::{BeatmapMetadata, DbBeatmap, Mods, OsuDb, ReplayHeader};
 
-    use super::{Extra, extra, extra_plays, is_practice};
+    use super::{Extra, extra, extra_plays};
     use crate::maps::{MapCatalog, MapInfo, MapStatus};
     use crate::{LocalBeatmap, ScannedReplay};
 
@@ -157,35 +139,78 @@ mod tests {
         catalog
     }
 
-    #[test]
-    fn practice_difficulties_are_told_by_whole_words() {
-        for name in [
-            "Stamina Training",
-            "Jump Practice",
-            "warm-up",
-            "Warm Up",
-            "Warmup",
-            "tapping",
-            "test",
-        ] {
-            assert!(is_practice(name), "{name}");
-        }
-        for name in ["Fastest", "Contest", "Insane", "Extra", "Greatest Hits"] {
-            assert!(!is_practice(name), "{name}");
+    fn in_db(md5: &str, status: u8) -> DbBeatmap {
+        DbBeatmap {
+            md5: md5.to_owned(),
+            status,
+            beatmap_id: 0,
+            beatmapset_id: 0,
+            mode: 0,
+            checked_ticks: 0,
         }
     }
 
     #[test]
     fn each_status_gives_its_source() {
-        assert_eq!(
-            extra(MapStatus::Loved, "Stamina Training"),
-            Some(Extra::Loved)
-        );
-        assert_eq!(extra(MapStatus::Graveyard, "Insane"), Some(Extra::Unranked));
-        assert_eq!(extra(MapStatus::Unknown, "Insane"), Some(Extra::Unranked));
-        assert_eq!(extra(MapStatus::Pending, "Practice"), Some(Extra::Practice));
-        assert_eq!(extra(MapStatus::Ranked, "Practice"), None);
-        assert_eq!(extra(MapStatus::Qualified, "Insane"), None);
+        let known = catalog(&[
+            ("loved", MapStatus::Loved, None),
+            ("grave", MapStatus::Graveyard, None),
+            ("pending", MapStatus::Pending, None),
+            ("wip", MapStatus::Wip, None),
+            ("ranked", MapStatus::Ranked, None),
+            ("approved", MapStatus::Approved, None),
+            ("qualified", MapStatus::Qualified, None),
+        ]);
+        let source = |md5: &str| extra(&known, md5, None);
+        assert_eq!(source("loved"), Some(Extra::Loved));
+        for md5 in ["grave", "pending", "wip"] {
+            assert_eq!(source(md5), Some(Extra::Unranked), "{md5}");
+        }
+        for md5 in ["ranked", "approved", "qualified", "unseen"] {
+            assert_eq!(source(md5), None, "{md5}");
+        }
+    }
+
+    #[test]
+    fn a_map_that_never_reached_osu_is_practice() {
+        let local = MapCatalog::from_osu_db(&OsuDb {
+            version: 20_260_924,
+            beatmaps: vec![in_db("own", 1), in_db("gone", 2), in_db("fresh", 0)],
+        });
+        let checked = catalog(&[
+            ("own", MapStatus::Unknown, None),
+            ("gone", MapStatus::Unknown, None),
+            ("fresh", MapStatus::Unknown, None),
+            ("elsewhere", MapStatus::Unknown, None),
+        ]);
+        let known = checked.with_fallback(&local);
+        let source = |md5: &str, id: Option<u32>| extra(&known, md5, id);
+        for id in [None, Some(7)] {
+            assert_eq!(source("own", id), Some(Extra::Practice), "{id:?}");
+            assert_eq!(source("gone", id), Some(Extra::Unranked), "{id:?}");
+        }
+        for md5 in ["fresh", "elsewhere"] {
+            assert_eq!(source(md5, None), Some(Extra::Practice), "{md5}");
+            assert_eq!(source(md5, Some(7)), Some(Extra::Unranked), "{md5}");
+        }
+        assert_eq!(extra(&local, "own", Some(7)), Some(Extra::Practice));
+    }
+
+    #[test]
+    fn what_osu_knows_about_a_map_wins_over_the_local_database() {
+        let local = MapCatalog::from_osu_db(&OsuDb {
+            version: 20_260_924,
+            beatmaps: vec![in_db("grave", 1), in_db("loved", 1), in_db("ranked", 1)],
+        });
+        let known = catalog(&[
+            ("grave", MapStatus::Graveyard, None),
+            ("loved", MapStatus::Loved, None),
+            ("ranked", MapStatus::Ranked, None),
+        ])
+        .with_fallback(&local);
+        assert_eq!(extra(&known, "grave", None), Some(Extra::Unranked));
+        assert_eq!(extra(&known, "loved", None), Some(Extra::Loved));
+        assert_eq!(extra(&known, "ranked", None), None);
     }
 
     #[test]
@@ -193,13 +218,17 @@ mod tests {
         let catalog = catalog(&[
             ("loved", MapStatus::Loved, Some(11)),
             ("grave", MapStatus::Graveyard, None),
+            ("own", MapStatus::Unknown, None),
             ("ranked", MapStatus::Ranked, Some(33)),
         ]);
+        let mut own = replay("own", "Insane", Some(90.0));
+        own.beatmap.as_mut().unwrap().metadata.beatmap_id = None;
         let replays = [
             replay("loved", "Extra", Some(300.0)),
             replay("loved", "Extra", Some(320.0)),
             replay("loved", "Extra", None),
             replay("grave", "Tapping", Some(150.0)),
+            own,
             replay("ranked", "Insane", Some(400.0)),
             replay("unseen", "Insane", Some(500.0)),
         ];
@@ -209,7 +238,11 @@ mod tests {
                 .iter()
                 .map(|play| (play.replay, play.extra, play.play.beatmap_id, play.play.pp))
                 .collect::<Vec<_>>(),
-            [(1, Extra::Loved, 11, 320.0), (3, Extra::Practice, 7, 150.0)]
+            [
+                (1, Extra::Loved, 11, 320.0),
+                (3, Extra::Unranked, 7, 150.0),
+                (4, Extra::Practice, 0, 90.0)
+            ]
         );
     }
 }

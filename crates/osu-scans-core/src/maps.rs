@@ -26,6 +26,9 @@ pub enum MapStatus {
     Unknown,
 }
 
+const NOT_CHECKED: u8 = 0;
+const NOT_SUBMITTED: u8 = 1;
+
 pub const RECHECK_AFTER: i64 = 7 * 24 * 60 * 60;
 
 impl MapStatus {
@@ -92,6 +95,7 @@ struct SavedCatalog<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapCatalog {
     maps: HashMap<String, MapInfo>,
+    uploaded: HashMap<String, bool>,
 }
 
 #[derive(Debug, Error)]
@@ -116,7 +120,10 @@ impl MapCatalog {
                 path: path.to_path_buf(),
                 source,
             })?;
-        Ok(Self { maps: file.maps })
+        Ok(Self {
+            maps: file.maps,
+            uploaded: HashMap::new(),
+        })
     }
 
     pub fn save(&self, path: &Path) -> Result<(), CatalogError> {
@@ -141,6 +148,12 @@ impl MapCatalog {
     pub fn from_osu_db(db: &OsuDb) -> Self {
         let mut catalog = Self::default();
         for beatmap in db.beatmaps.iter().filter(|beatmap| !beatmap.md5.is_empty()) {
+            if beatmap.status != NOT_CHECKED {
+                catalog
+                    .uploaded
+                    .entry(beatmap.md5.clone())
+                    .or_insert(beatmap.status != NOT_SUBMITTED);
+            }
             catalog
                 .maps
                 .entry(beatmap.md5.clone())
@@ -181,6 +194,9 @@ impl MapCatalog {
 
     pub fn with_fallback(&self, fallback: &MapCatalog) -> MapCatalog {
         let mut known = self.clone();
+        for (md5, uploaded) in &fallback.uploaded {
+            known.uploaded.entry(md5.clone()).or_insert(*uploaded);
+        }
         for (md5, info) in &fallback.maps {
             match known.maps.get_mut(md5) {
                 Some(saved) if saved.status == MapStatus::Unknown && saved.checked_at.is_none() => {
@@ -201,6 +217,10 @@ impl MapCatalog {
 
     pub fn get(&self, md5: &str) -> Option<&MapInfo> {
         self.maps.get(md5)
+    }
+
+    pub fn uploaded(&self, md5: &str) -> Option<bool> {
+        self.uploaded.get(md5).copied()
     }
 
     pub fn len(&self) -> usize {
@@ -536,6 +556,30 @@ mod tests {
         let loved = catalog.get("bbbb").unwrap();
         assert_eq!((loved.beatmap_id, loved.beatmapset_id), (None, None));
         assert_eq!(loved.status, MapStatus::Loved);
+    }
+
+    #[test]
+    fn the_osu_db_tells_which_maps_were_never_uploaded() {
+        let local = MapCatalog::from_osu_db(&OsuDb {
+            version: 20_260_924,
+            beatmaps: (0..8)
+                .map(|status| in_db(&format!("map {status}"), status, 0, 0))
+                .collect(),
+        });
+        let said = |catalog: &MapCatalog| {
+            (0..8)
+                .map(|status| catalog.uploaded(&format!("map {status}")))
+                .collect::<Vec<_>>()
+        };
+        let mut expected = vec![Some(true); 8];
+        expected[0] = None;
+        expected[1] = Some(false);
+        assert_eq!(said(&local), expected);
+        assert_eq!(said(&MapCatalog::default()), vec![None; 8]);
+        let known = MapCatalog::default().with_fallback(&local);
+        assert_eq!(said(&known), expected);
+        assert_eq!(said(&known.with_fallback(&MapCatalog::default())), expected);
+        assert_eq!(local.uploaded("unseen"), None);
     }
 
     #[test]
