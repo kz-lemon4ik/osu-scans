@@ -127,6 +127,8 @@ pub struct PotentialRow {
     pub kept_pp: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<Extra>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Box<PotentialRow>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -329,6 +331,7 @@ pub fn unranked_rows(
                 }
             };
             PotentialRow {
+                kept: None,
                 place: index + 1,
                 pp: ranked.play.pp,
                 weight: ranked.weight,
@@ -373,6 +376,7 @@ pub fn mark_lost(extras: &mut [PotentialRow], lost: &[LostRow]) {
 
 pub fn extra_rows(
     extras: &[ExtraPlay],
+    kept: &HashMap<usize, ExtraPlay>,
     replays: &[ScannedReplay],
     catalog: &MapCatalog,
     now: i64,
@@ -386,37 +390,50 @@ pub fn extra_rows(
     sorted
         .into_iter()
         .enumerate()
-        .map(|(index, extra)| {
-            let play = &replays[extra.replay];
-            let status = catalog
-                .get(&play.header.beatmap_md5)
-                .map_or(MapStatus::Unknown, |info| info.status);
-            let details = local_details(play, catalog, status, None);
-            PotentialRow {
-                place: index + 1,
-                pp: extra.play.pp,
-                weight: 0.0,
-                weighted: 0.0,
-                lost: false,
-                beatmap_id: extra.play.beatmap_id,
-                beatmapset_id: details.beatmapset_id,
-                artist: details.artist,
-                title: details.title,
-                version: details.version,
-                creator: details.creator,
-                mods: details.mods,
-                accuracy: extra.play.accuracy,
-                unix_time: details.unix_time,
-                played: details.played,
-                hits: details.hits,
-                score: details.score,
-                grade: details.grade,
-                status: details.status,
-                kept_pp: None,
-                extra: Some(extra.extra),
-            }
+        .map(|(index, extra)| PotentialRow {
+            kept: kept
+                .get(&extra.replay)
+                .map(|instead| Box::new(extra_row(index + 1, instead, replays, catalog))),
+            ..extra_row(index + 1, extra, replays, catalog)
         })
         .collect()
+}
+
+fn extra_row(
+    place: usize,
+    extra: &ExtraPlay,
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+) -> PotentialRow {
+    let play = &replays[extra.replay];
+    let status = catalog
+        .get(&play.header.beatmap_md5)
+        .map_or(MapStatus::Unknown, |info| info.status);
+    let details = local_details(play, catalog, status, None);
+    PotentialRow {
+        kept: None,
+        place,
+        pp: extra.play.pp,
+        weight: 0.0,
+        weighted: 0.0,
+        lost: false,
+        beatmap_id: extra.play.beatmap_id,
+        beatmapset_id: details.beatmapset_id,
+        artist: details.artist,
+        title: details.title,
+        version: details.version,
+        creator: details.creator,
+        mods: details.mods,
+        accuracy: extra.play.accuracy,
+        unix_time: details.unix_time,
+        played: details.played,
+        hits: details.hits,
+        score: details.score,
+        grade: details.grade,
+        status: details.status,
+        kept_pp: None,
+        extra: Some(extra.extra),
+    }
 }
 
 pub fn weight_percent(weight: f64) -> String {
@@ -478,6 +495,7 @@ pub fn date(unix: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::path::PathBuf;
 
     use osu_api::{Score, ScoreBeatmap, ScoreBeatmapset, ScoreStatistics};
@@ -553,7 +571,7 @@ mod tests {
                 },
             })
             .collect();
-        let rows = extra_rows(&extras, &replays, &catalog, now);
+        let rows = extra_rows(&extras, &HashMap::new(), &replays, &catalog, now);
         assert_eq!(rows.iter().map(|row| row.pp).collect::<Vec<_>>(), [210.0]);
     }
 
@@ -595,7 +613,39 @@ mod tests {
                 },
             },
         ];
-        let rows = extra_rows(&extras, &replays, &catalog, 1_800_000_000);
+        let instead = ExtraPlay {
+            replay: 0,
+            extra: Extra::Loved,
+            play: Play {
+                beatmap_id: 11,
+                pp: 140.0,
+                accuracy: 96.0,
+            },
+        };
+        let rows = extra_rows(
+            &extras,
+            &HashMap::from([(1, instead)]),
+            &replays,
+            &catalog,
+            1_800_000_000,
+        );
+        let kept = rows[0]
+            .kept
+            .as_deref()
+            .expect("the loved play names the kept one");
+        assert_eq!(
+            (
+                kept.place,
+                kept.pp,
+                kept.accuracy,
+                kept.extra,
+                kept.lost,
+                kept.score,
+                kept.beatmap_id
+            ),
+            (1, 140.0, 96.0, Some(Extra::Loved), false, 1000, 11)
+        );
+        assert!(kept.kept.is_none() && rows[1].kept.is_none());
         let listed: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -718,6 +768,7 @@ mod tests {
 
     fn extra_row() -> PotentialRow {
         PotentialRow {
+            kept: None,
             place: 1,
             pp: 300.0,
             weight: 0.0,

@@ -181,6 +181,7 @@ fn lost(index: usize) -> LostRow {
 
 fn weighted(place: usize) -> PotentialRow {
     PotentialRow {
+        kept: None,
         place,
         pp: 600.0 - place as f64,
         weight: 0.95_f64.powi(place as i32 - 1),

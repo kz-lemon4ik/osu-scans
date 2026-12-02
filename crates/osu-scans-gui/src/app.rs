@@ -205,7 +205,7 @@ fn refresh_chips(state: &State, fresh: ModelRc<crate::SourceChip>) {
         && shown
             .iter()
             .zip(fresh.iter())
-            .all(|(old, new)| old.index == new.index && old.label == new.label);
+            .all(|(old, new)| old.index == new.index);
     if !same {
         state.set_chips(fresh);
         return;
@@ -4572,6 +4572,7 @@ mod tests {
         use osu_scans_core::unranked_pp::Extra;
 
         let row = |extra: Extra, beatmap_id: u32, pp: f64| PotentialRow {
+            kept: None,
             place: 1,
             pp,
             weight: 0.0,
@@ -6086,6 +6087,113 @@ mod tests {
     }
 
     #[test]
+    fn lost_stands_apart_and_swaps_lost_plays_for_the_kept_ones() {
+        use osu_scans_core::unranked_pp::Extra;
+        let (window, session, _root) = session(1440.0);
+        let state = window.global::<State>();
+        let mut scan = scan_of_every_status();
+        for (map, row) in (100..).zip(scan.lost.iter_mut()) {
+            row.beatmap_id = Some(map);
+        }
+        scan.potential = extras_scan().potential;
+        let extras = &mut scan.potential.as_mut().unwrap().extras;
+        let loved = extras
+            .iter_mut()
+            .find(|row| row.extra == Some(Extra::Loved))
+            .unwrap();
+        let mut kept = loved.clone();
+        kept.title = "Kept 5".into();
+        kept.pp = 120.0;
+        loved.pp = 320.0;
+        loved.lost = true;
+        loved.kept_pp = Some(120.0);
+        loved.kept = Some(Box::new(kept));
+        let chips = |state: &State| {
+            let chips = state.get_chips();
+            (0..chips.row_count())
+                .map(|index| chips.row_data(index).unwrap())
+                .map(|chip| (chip.label.to_string(), chip.on, chip.apart))
+                .collect::<Vec<_>>()
+        };
+        let owned = |list: &[(&str, bool, bool)]| {
+            list.iter()
+                .map(|(label, on, apart)| ((*label).to_owned(), *on, *apart))
+                .collect::<Vec<_>>()
+        };
+        let titles = |tab: Tab| {
+            session
+                .table
+                .borrow()
+                .rows(tab)
+                .iter()
+                .map(|item| item.title.clone())
+                .collect::<Vec<_>>()
+        };
+        session.show_scan(0, None, &scan);
+        assert_eq!(state.get_tile_unranked(), "+120");
+        state.invoke_set_tab(3);
+        assert_eq!(
+            chips(&state),
+            owned(&[
+                ("Loved \u{b7} 1", true, false),
+                ("Unranked \u{b7} 1", true, false),
+                ("Practice \u{b7} 1", true, false),
+                ("Lost \u{b7} 1", false, true),
+            ])
+        );
+        assert_eq!(titles(Tab::UnrankedPlays), ["Map 8", "Map 6", "Kept 5"]);
+        let places = session
+            .table
+            .borrow()
+            .rows(Tab::UnrankedPlays)
+            .iter()
+            .map(|item| match item.detail {
+                crate::table::Detail::Weighted { place, .. } => place,
+                crate::table::Detail::Lost { .. } => 0,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(places, [1, 2, 3], "a kept play takes the place of its pp");
+        let shown = state.get_chips();
+        state.invoke_toggle_source(1);
+        assert!(
+            state.get_chips() == shown,
+            "the ticks stay while their counts change"
+        );
+        assert_eq!(titles(Tab::UnrankedPlays), ["Map 8", "Map 5", "Map 6"]);
+        state.invoke_toggle_source(2);
+        assert_eq!(chips(&state)[3], ("Lost \u{b7} 0".to_owned(), true, true));
+        state.invoke_set_tab(2);
+        assert_eq!(
+            chips(&state),
+            owned(&[
+                ("Loved \u{b7} 1", true, false),
+                ("Unranked", false, false),
+                ("Practice", false, false),
+                ("Lost", false, true),
+            ])
+        );
+        assert_eq!(titles(Tab::UnrankedTop), ["Kept 5"]);
+        state.invoke_toggle_source(1);
+        assert_eq!(
+            chips(&state),
+            owned(&[
+                ("Loved \u{b7} 1", true, false),
+                ("Unranked", false, false),
+                ("Practice", false, false),
+                ("Lost \u{b7} 3", true, true),
+            ])
+        );
+        let top = titles(Tab::UnrankedTop);
+        assert_eq!(top.len(), 3);
+        assert!(top.contains(&"Map 5".to_owned()) && !top.contains(&"Kept 5".to_owned()));
+        assert_eq!(
+            state.get_tile_unranked(),
+            "+120",
+            "the tile counts the kept plays"
+        );
+    }
+
+    #[test]
     fn toggled_sources_count_the_top_again_and_stay_for_the_next_scan() {
         let (window, session, _root) = session(650.0);
         let state = window.global::<State>();
@@ -6107,7 +6215,7 @@ mod tests {
         assert_eq!(
             labels(&state),
             [
-                ("Loved".to_owned(), true),
+                ("Loved \u{b7} 1".to_owned(), true),
                 ("Unranked".to_owned(), false),
                 ("Practice".to_owned(), false),
             ]
@@ -6713,6 +6821,7 @@ mod tests {
             max_combo: 500,
         };
         let place = |pp: f64, beatmap_id: u32| PotentialRow {
+            kept: None,
             place: 1,
             pp,
             weight: 1.0,

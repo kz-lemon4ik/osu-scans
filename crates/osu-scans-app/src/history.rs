@@ -365,6 +365,7 @@ mod tests {
                 let weight = 0.95_f64.powi(i);
                 let pp = 412.3456789 - 17.123456789 * f64::from(i);
                 PotentialRow {
+                    kept: None,
                     place: i as usize + 1,
                     pp,
                     weight,

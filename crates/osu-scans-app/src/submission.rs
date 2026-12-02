@@ -77,6 +77,7 @@ mod tests {
 
     fn extra(beatmap_id: u32, pp: f64) -> crate::rows::PotentialRow {
         crate::rows::PotentialRow {
+            kept: None,
             place: beatmap_id as usize,
             pp,
             weight: 0.0,

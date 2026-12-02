@@ -721,6 +721,7 @@ mod tests {
         saved.lost[1].pp = 200.0;
         saved.lost[2].beatmap_id = Some(13);
         let place = |pp: f64, lost: bool, beatmap_id: u32| PotentialRow {
+            kept: None,
             place: 1,
             pp,
             weight: 1.0,

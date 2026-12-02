@@ -16,8 +16,46 @@ pub struct LostScore<'a> {
     pub status: MapStatus,
 }
 
-pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostScore<'a>> {
-    let mut groups: HashMap<(&str, u32), Vec<Play<'a>>> = HashMap::new();
+type Groups<'a> = HashMap<(&'a str, u32), Vec<Play<'a>>>;
+
+pub fn counted_on_maps<'a>(
+    replays: &'a [ScannedReplay],
+    catalog: &MapCatalog,
+) -> HashMap<&'a str, Play<'a>> {
+    counted_of(&grouped(replays, catalog).0)
+}
+
+fn counted_of<'a>(groups: &Groups<'a>) -> HashMap<&'a str, Play<'a>> {
+    let mut counted: HashMap<&str, Play<'a>> = HashMap::new();
+    for ((md5, _), plays) in groups {
+        let kept = first_max(
+            plays
+                .iter()
+                .filter(|play| play.0.header.unix_time() < SCORE_V1_END),
+            by_score,
+        );
+        let later = plays
+            .iter()
+            .filter(|play| play.0.header.unix_time() >= SCORE_V1_END);
+        for play in kept.into_iter().chain(later) {
+            counted
+                .entry(md5)
+                .and_modify(|best| {
+                    if by_pp(play, best) == Ordering::Greater {
+                        *best = *play;
+                    }
+                })
+                .or_insert(*play);
+        }
+    }
+    counted
+}
+
+fn grouped<'a>(
+    replays: &'a [ScannedReplay],
+    catalog: &MapCatalog,
+) -> (Groups<'a>, HashMap<&'a str, Play<'a>>) {
+    let mut groups: Groups<'a> = HashMap::new();
     let mut best_on_map: HashMap<&str, Play<'a>> = HashMap::new();
     for replay in replays {
         let Some(pp) = replay.pp else {
@@ -42,31 +80,12 @@ pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostS
             })
             .or_insert(play);
     }
+    (groups, best_on_map)
+}
 
-    let mut counted: HashMap<&str, f64> = HashMap::new();
-    for ((md5, _), plays) in &groups {
-        let kept = first_max(
-            plays
-                .iter()
-                .filter(|play| play.0.header.unix_time() < SCORE_V1_END),
-            by_score,
-        );
-        let later = plays
-            .iter()
-            .filter(|play| play.0.header.unix_time() >= SCORE_V1_END);
-        if let Some(pp) = kept
-            .into_iter()
-            .chain(later)
-            .map(|play| play.1)
-            .reduce(f64::max)
-        {
-            counted
-                .entry(md5)
-                .and_modify(|best| *best = best.max(pp))
-                .or_insert(pp);
-        }
-    }
-
+pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostScore<'a>> {
+    let (groups, best_on_map) = grouped(replays, catalog);
+    let counted = counted_of(&groups);
     let mut lost = Vec::new();
     for ((md5, _), plays) in &groups {
         let Some(candidate) = first_max(plays.iter(), by_pp) else {
@@ -89,7 +108,7 @@ pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostS
             lost.push(LostScore {
                 play: candidate.0,
                 kept: kept.0,
-                counted: counted.get(md5).copied().unwrap_or(kept.1),
+                counted: counted.get(md5).map_or(kept.1, |play| play.1),
                 status: catalog
                     .get(md5)
                     .map_or(MapStatus::Unknown, |info| info.status),
@@ -129,7 +148,7 @@ pub fn candidate_maps<'a>(
     candidates
 }
 
-type Play<'a> = (&'a ScannedReplay, f64);
+pub type Play<'a> = (&'a ScannedReplay, f64);
 
 fn pp_of(replay: &ScannedReplay) -> f64 {
     replay.pp.unwrap_or_default()
@@ -165,7 +184,7 @@ mod tests {
 
     use osu_formats::{BeatmapMetadata, Mods, ReplayHeader};
 
-    use super::{SCORE_V1_END, candidate_maps, find};
+    use super::{SCORE_V1_END, candidate_maps, counted_on_maps, find};
     use crate::maps::MapCatalog;
     use crate::{LocalBeatmap, ScannedReplay};
 
@@ -225,6 +244,33 @@ mod tests {
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_play_osu_counts_on_each_map_is_the_best_it_kept() {
+        let replays = [
+            play("lost", "m", 0, 10_000_000, Some(300.0), BEFORE),
+            play("kept", "m", 0, 11_000_000, Some(250.0), BEFORE + 100),
+            play("kept hd", "m", HD, 12_000_000, Some(270.0), BEFORE + 50),
+            play("later", "m", 0, 9_000_000, Some(260.0), AFTER),
+            play("alone", "n", 0, 5_000_000, Some(200.0), BEFORE),
+            play("lower score", "t", 0, 5_000_000, Some(180.0), BEFORE),
+            play("higher score", "t", HD, 6_000_000, Some(180.0), BEFORE),
+            play("no pp", "u", 0, 5_000_000, None, BEFORE),
+        ];
+        let counted = counted_on_maps(&replays, &MapCatalog::default());
+        let named = |md5: &str| {
+            counted
+                .get(md5)
+                .map(|(play, pp)| (play.file_name.as_str(), *pp))
+        };
+        assert_eq!(named("m"), Some(("kept hd", 270.0)));
+        assert_eq!(named("n"), Some(("alone", 200.0)));
+        assert_eq!(named("t"), Some(("higher score", 180.0)));
+        assert_eq!(named("u"), None);
+        let found = find(&replays, &MapCatalog::default());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].counted, 270.0);
     }
 
     #[test]

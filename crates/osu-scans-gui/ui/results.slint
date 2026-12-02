@@ -482,6 +482,17 @@ component SourceBar inherits Rectangle {
         for chip in State.chips: HorizontalLayout {
             alignment: start;
             spacing: 10px;
+            if chip.apart: HorizontalLayout {
+                padding-right: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 1px;
+                        height: 18px;
+                        background: T.togb;
+                    }
+                }
+            }
             LabeledTick {
                 height: 26px;
                 label: chip.label;

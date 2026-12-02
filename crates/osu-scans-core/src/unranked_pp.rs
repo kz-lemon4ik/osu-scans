@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::ptr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ScannedReplay;
+use crate::lost::{self, LostScore};
 use crate::maps::{MapCatalog, MapStatus};
 use crate::potential::Play;
 use crate::pp::accuracy;
@@ -77,13 +79,50 @@ pub fn extra_plays(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<Extra
     plays
 }
 
+pub fn kept_plays(
+    plays: &[ExtraPlay],
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+    found: &[LostScore],
+) -> HashMap<usize, ExtraPlay> {
+    if found.is_empty() {
+        return HashMap::new();
+    }
+    let counted = lost::counted_on_maps(replays, catalog);
+    plays
+        .iter()
+        .filter(|play| {
+            found
+                .iter()
+                .any(|lost| ptr::eq(lost.play, &replays[play.replay]))
+        })
+        .filter_map(|play| {
+            let (kept, pp) = counted.get(replays[play.replay].header.beatmap_md5.as_str())?;
+            let replay = replays.iter().position(|replay| ptr::eq(replay, *kept))?;
+            Some((
+                play.replay,
+                ExtraPlay {
+                    replay,
+                    extra: play.extra,
+                    play: Play {
+                        beatmap_id: play.play.beatmap_id,
+                        pp: *pp,
+                        accuracy: accuracy(&kept.header),
+                    },
+                },
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use osu_formats::{BeatmapMetadata, DbBeatmap, Mods, OsuDb, ReplayHeader};
 
-    use super::{Extra, extra, extra_plays};
+    use super::{Extra, extra, extra_plays, kept_plays};
+    use crate::lost;
     use crate::maps::{MapCatalog, MapInfo, MapStatus};
     use crate::{LocalBeatmap, ScannedReplay};
 
@@ -211,6 +250,62 @@ mod tests {
         assert_eq!(extra(&known, "grave", None), Some(Extra::Unranked));
         assert_eq!(extra(&known, "loved", None), Some(Extra::Loved));
         assert_eq!(extra(&known, "ranked", None), None);
+    }
+
+    #[test]
+    fn a_lost_play_names_the_play_osu_kept_in_its_place() {
+        let catalog = catalog(&[
+            ("loved", MapStatus::Loved, Some(11)),
+            ("grave", MapStatus::Graveyard, None),
+        ]);
+        let at = |mut play: ScannedReplay, score: u32, time: i64, mods: u32| {
+            play.header.score = score;
+            play.header.timestamp_ticks = time * 10_000_000 + 621_355_968_000_000_000;
+            play.header.mods = Mods::from_bits(mods);
+            play
+        };
+        let replays = [
+            at(
+                replay("loved", "Extra", Some(250.0)),
+                1_100_000,
+                1_600_000_100,
+                0,
+            ),
+            at(
+                replay("loved", "Extra", Some(320.0)),
+                1_000_000,
+                1_600_000_000,
+                0,
+            ),
+            at(
+                replay("loved", "Extra", Some(270.0)),
+                1_200_000,
+                1_600_000_050,
+                8,
+            ),
+            at(
+                replay("grave", "Tapping", Some(150.0)),
+                1_000_000,
+                1_600_000_000,
+                0,
+            ),
+        ];
+        let plays = extra_plays(&replays, &catalog);
+        let found = lost::find(&replays, &catalog);
+        let kept = kept_plays(&plays, &replays, &catalog, &found);
+        assert_eq!(kept.len(), 1);
+        let instead = &kept[&1];
+        assert_eq!(
+            (
+                instead.replay,
+                instead.extra,
+                instead.play.beatmap_id,
+                instead.play.pp
+            ),
+            (2, Extra::Loved, 11, 270.0)
+        );
+        assert!((instead.play.accuracy - 93.333).abs() < 0.01);
+        assert!(!kept.contains_key(&3));
     }
 
     #[test]

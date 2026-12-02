@@ -124,6 +124,7 @@ mod tests {
 
     fn potential_row(place: usize, lost: bool) -> PotentialRow {
         PotentialRow {
+            kept: None,
             place,
             pp: 400.0,
             weight: 1.0,

@@ -350,6 +350,7 @@ fn lost_row(
 fn weighted_row(place: usize, title: &str, pp: f64, lost: bool, status: MapStatus) -> PotentialRow {
     let weight = 0.95_f64.powi(place as i32 - 1);
     PotentialRow {
+        kept: None,
         place,
         pp,
         weight,

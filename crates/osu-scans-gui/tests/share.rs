@@ -72,6 +72,7 @@ fn lost(index: u32, status: MapStatus, mods: &str) -> LostRow {
 
 fn weighted(place: usize, lost: bool) -> PotentialRow {
     PotentialRow {
+        kept: None,
         place,
         pp: 600.0 - place as f64,
         weight: 0.95_f64.powi(place as i32 - 1),

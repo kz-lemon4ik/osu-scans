@@ -1219,6 +1219,7 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
     };
     let gone = &found.rows[1];
     let uncounted = PotentialRow {
+        kept: None,
         place: 1,
         pp: gone.pp,
         weight: 0.0,

@@ -14,6 +14,14 @@ pub struct Sources {
 }
 
 impl Sources {
+    pub fn shown(self, row: &PotentialRow) -> Option<&PotentialRow> {
+        if row.lost && !self.lost {
+            row.kept.as_deref()
+        } else {
+            Some(row)
+        }
+    }
+
     pub fn has(self, extra: Extra) -> bool {
         match extra {
             Extra::Loved => self.loved,
@@ -42,6 +50,7 @@ pub fn combined(potential: &PotentialResult, lost: &[LostRow], sources: Sources)
         .extras
         .iter()
         .filter(|row| row.extra.is_some_and(|extra| sources.has(extra)))
+        .filter_map(|row| sources.shown(row))
         .collect();
     let plays = |rows: Vec<(u32, f64, f64)>| -> Vec<Play> {
         rows.into_iter()
@@ -103,6 +112,7 @@ pub fn combined(potential: &PotentialResult, lost: &[LostRow], sources: Sources)
 
 fn from_online(row: &OnlineRow) -> PotentialRow {
     PotentialRow {
+        kept: None,
         place: row.place,
         pp: row.pp,
         weight: row.weight,
@@ -129,6 +139,7 @@ fn from_online(row: &OnlineRow) -> PotentialRow {
 
 fn from_lost(row: &LostRow) -> PotentialRow {
     PotentialRow {
+        kept: None,
         place: 0,
         pp: row.pp,
         weight: 0.0,
@@ -226,6 +237,7 @@ mod tests {
 
     fn extra(beatmap_id: u32, pp: f64, kind: Extra) -> PotentialRow {
         PotentialRow {
+            kept: None,
             place: 1,
             pp,
             weight: 0.0,
@@ -331,6 +343,68 @@ mod tests {
             ]
         );
         assert!(close(top.rows[1].weighted, 250.0 * 0.95));
+    }
+
+    #[test]
+    fn lost_decides_between_the_best_play_and_the_one_osu_kept() {
+        let (mut potential, lost) = scan();
+        let mut pink = extra(6, 450.0, Extra::Loved);
+        pink.lost = true;
+        pink.kept_pp = Some(260.0);
+        pink.kept = Some(Box::new(PotentialRow {
+            title: "Kept 6".into(),
+            ..extra(6, 260.0, Extra::Loved)
+        }));
+        let mut bare = extra(7, 420.0, Extra::Loved);
+        bare.lost = true;
+        bare.kept_pp = Some(100.0);
+        potential.extras.extend([pink, bare]);
+        let titles = |sources: Sources| {
+            let top = combined(&potential, &lost, sources);
+            let rows = top
+                .rows
+                .iter()
+                .map(|row| (row.title.clone(), row.lost))
+                .collect::<Vec<_>>();
+            (rows, top.added)
+        };
+        let named = |rows: &[(&str, bool)]| {
+            rows.iter()
+                .map(|(title, lost)| ((*title).to_owned(), *lost))
+                .collect::<Vec<_>>()
+        };
+        let loved = Sources {
+            loved: true,
+            ..Sources::default()
+        };
+        assert_eq!(
+            titles(loved),
+            (
+                named(&[
+                    ("Ranked 1", false),
+                    ("Extra 4", false),
+                    ("Kept 6", false),
+                    ("Ranked 2", false),
+                ]),
+                2
+            )
+        );
+        assert_eq!(
+            titles(Sources {
+                lost: true,
+                ..loved
+            }),
+            (
+                named(&[
+                    ("Extra 6", true),
+                    ("Extra 7", true),
+                    ("Ranked 1", false),
+                    ("Extra 4", false),
+                    ("Lost 2", true),
+                ]),
+                4
+            )
+        );
     }
 
     #[test]

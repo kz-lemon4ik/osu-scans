@@ -307,6 +307,7 @@ mod tests {
 
     fn weighted(place: usize, lost: bool, mods: &str) -> PotentialRow {
         PotentialRow {
+            kept: None,
             place,
             pp: 500.0 - place as f64,
             weight: 0.95_f64.powi(place as i32 - 1),

@@ -717,12 +717,9 @@ pub fn potential(
         potential::potential(&online, &lost_only, current_pp)
     });
     let extras = timings.time("unranked pp", || {
-        extra_rows(
-            &unranked_pp::extra_plays(replays, catalog),
-            replays,
-            catalog,
-            unix_now(),
-        )
+        let plays = unranked_pp::extra_plays(replays, catalog);
+        let kept = unranked_pp::kept_plays(&plays, replays, catalog, found);
+        extra_rows(&plays, &kept, replays, catalog, unix_now())
     });
     finished(events, Step::Potential);
     Ok(PotentialResult {

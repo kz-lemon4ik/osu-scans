@@ -136,14 +136,15 @@ pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
         .filter(|source| table.offers(tab, *source))
         .map(|source| {
             let (about, tip) = source.about();
-            let label = if tab == Tab::UnrankedPlays {
-                format!(
-                    "{} \u{b7} {}",
-                    source.label(),
-                    thousands(table.extras_of(Some(source)) as f64)
-                )
-            } else {
-                source.label().to_owned()
+            let count = match (tab, source) {
+                (Tab::UnrankedPlays, Source::Lost) => Some(table.lost_extras(tab)),
+                (Tab::UnrankedPlays, _) => Some(table.extras_of(Some(source))),
+                _ if source.on(sources) => Some(table.in_list(tab, source)),
+                _ => None,
+            };
+            let label = match count {
+                Some(count) => format!("{} \u{b7} {}", source.label(), thousands(count as f64)),
+                None => source.label().to_owned(),
             };
             SourceChip {
                 index: source.index(),
@@ -151,6 +152,7 @@ pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
                 on: source.on(sources),
                 about: about.into(),
                 tip: tip.into(),
+                apart: source == Source::Lost,
             }
         })
         .collect();
@@ -836,6 +838,7 @@ mod tests {
 
     fn potential_row(place: usize, pp: f64, status: MapStatus) -> PotentialRow {
         PotentialRow {
+            kept: None,
             place,
             pp,
             weight: 1.0,

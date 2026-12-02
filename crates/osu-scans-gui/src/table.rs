@@ -95,6 +95,10 @@ impl Source {
                 "What are practice plays?",
                 "Plays on maps that are not on osu!, like a part of a map saved as a difficulty of its own.",
             ),
+            Source::Lost => (
+                "What does Lost change?",
+                "On some maps osu! kept another play of yours, the one with the higher score. Ticked, your best play counts there instead, and the Potential Top also takes your lost plays on ranked maps.",
+            ),
             _ => ("", ""),
         }
     }
@@ -573,6 +577,28 @@ impl Table {
         })
     }
 
+    pub fn in_list(&self, tab: Tab, source: Source) -> usize {
+        self.rows(tab)
+            .iter()
+            .filter(|item| match source {
+                Source::Lost => item.pink(),
+                _ => item.extra == source.extra(),
+            })
+            .count()
+    }
+
+    pub fn lost_extras(&self, tab: Tab) -> usize {
+        let sources = self.sources(tab);
+        self.counted.as_ref().map_or(0, |counted| {
+            counted
+                .potential
+                .extras
+                .iter()
+                .filter(|row| row.lost && row.extra.is_some_and(|extra| sources.has(extra)))
+                .count()
+        })
+    }
+
     pub fn sources(&self, tab: Tab) -> Sources {
         self.sources[tab.index()]
     }
@@ -583,7 +609,10 @@ impl Table {
         };
         match source {
             Source::Lost => {
-                tab.counts_a_top() && counted.lost.iter().any(|row| row.status.gives_pp())
+                tab.unranked()
+                    && (counted.potential.extras.iter().any(|row| row.lost)
+                        || tab.counts_a_top()
+                            && counted.lost.iter().any(|row| row.status.gives_pp()))
             }
             _ => {
                 tab.unranked()
@@ -972,11 +1001,16 @@ fn counted_tab(counted: &Counted, sources: Sources) -> TabRows {
 }
 
 fn plays_tab(counted: &Counted, sources: Sources) -> TabRows {
-    let rows: Vec<PotentialRow> = counted
+    let mut shown: Vec<&PotentialRow> = counted
         .potential
         .extras
         .iter()
         .filter(|row| row.extra.is_some_and(|extra| sources.has(extra)))
+        .filter_map(|row| sources.shown(row))
+        .collect();
+    shown.sort_by(|a, b| b.pp.total_cmp(&a.pp));
+    let rows: Vec<PotentialRow> = shown
+        .into_iter()
         .enumerate()
         .map(|(index, row)| PotentialRow {
             place: index + 1,
@@ -990,6 +1024,12 @@ fn plays_tab(counted: &Counted, sources: Sources) -> TabRows {
         tones: Vec::new(),
         items: weighted_items(&counted.zone, &rows),
         sort: None,
+    }
+}
+
+impl Item {
+    fn pink(&self) -> bool {
+        matches!(self.detail, Detail::Weighted { lost: true, .. })
     }
 }
 
@@ -1341,6 +1381,7 @@ mod tests {
 
     fn weighted(place: usize, pp: f64, lost: bool) -> PotentialRow {
         PotentialRow {
+            kept: None,
             place,
             pp,
             weight: 0.95_f64.powi(place as i32 - 1),
@@ -1637,7 +1678,10 @@ mod tests {
             online: vec![online(1, 380.0)],
             extras: vec![play, other],
         });
-        let table = Table::in_zone(&shown, &TimeZone::UTC);
+        let mut table = Table::in_zone(&shown, &TimeZone::UTC);
+        for tab in [Tab::UnrankedPlays, Tab::UnrankedTop] {
+            table.toggle(tab, Source::Lost);
+        }
         let losses = |tab: Tab| -> Vec<(bool, Option<f64>)> {
             table
                 .rows(tab)

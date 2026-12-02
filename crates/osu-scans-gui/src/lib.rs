@@ -2637,6 +2637,7 @@ mod tests {
         let window = table_window(2560.0, vec![score_row("Title", "Insane", &["HD"], "", "")]);
         let state = window.global::<State>();
         let chip = |index: i32, label: &str, on: bool, tip: &str| SourceChip {
+            apart: false,
             index,
             label: label.into(),
             on,
@@ -2695,6 +2696,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, label)| SourceChip {
+                apart: false,
                 index: index as i32,
                 label: (*label).into(),
                 on: true,
