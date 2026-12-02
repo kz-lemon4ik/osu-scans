@@ -1093,6 +1093,10 @@ impl Session {
         let mut table = Table::from_scan(scan);
         if let Some(chosen) = self.chosen_sources.get() {
             table.use_sources(chosen);
+        } else {
+            let mut saved = table.all_sources();
+            saved[Tab::UnrankedTop.index()] = self.settings.borrow().unranked_top;
+            table.use_sources(saved);
         }
         state.set_has_top(table.has_top());
         state.set_has_extras(table.has_extras());
@@ -1965,6 +1969,13 @@ impl Session {
         self.chosen_sources
             .set(Some(self.table.borrow().all_sources()));
         self.show_rows(tab);
+        if tab == Tab::UnrankedTop {
+            let top = self.table.borrow().sources(tab);
+            self.change_settings(|settings| settings.unranked_top = top);
+            if self.window.global::<State>().get_has_images() {
+                self.draw_images();
+            }
+        }
     }
 
     fn show_tab(&self, tab: Tab) {
@@ -6191,6 +6202,24 @@ mod tests {
             "+120",
             "the tile counts the kept plays"
         );
+    }
+
+    #[test]
+    fn the_top_ticks_of_unranked_pp_are_kept_for_the_pictures_and_the_next_start() {
+        let (window, session, _root) = session(1440.0);
+        let state = window.global::<State>();
+        let saved = || setup::load_settings(&setup::config_file().unwrap()).unranked_top;
+        session.show_scan(0, None, &extras_scan());
+        state.invoke_set_tab(2);
+        state.invoke_toggle_source(4);
+        let kept = saved();
+        assert!(kept.loved && kept.practice && !kept.unranked && !kept.lost);
+        state.invoke_set_tab(3);
+        state.invoke_toggle_source(3);
+        assert_eq!(saved(), kept, "All plays has ticks of its own");
+        session.chosen_sources.set(None);
+        session.show_scan(0, None, &extras_scan());
+        assert_eq!(session.table.borrow().sources(Tab::UnrankedTop), kept);
     }
 
     #[test]

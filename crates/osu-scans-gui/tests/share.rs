@@ -14,7 +14,7 @@ use osu_scans_gui::share::model::ShareOptions;
 use osu_scans_gui::share::rasters::Fetch;
 use osu_scans_gui::share::render::{
     ACCOUNT_FILE, BADGE_FILE, Caches, LOST_FILE, MILESTONES_FILE, POTENTIAL_FILE, Prepared,
-    Rendered, STARS_FILE, render_images, render_with, use_offscreen_platform,
+    Rendered, STARS_FILE, UNRANKED_FILE, render_images, render_with, use_offscreen_platform,
 };
 
 const MADE_AT: i64 = 1_794_649_471;
@@ -176,6 +176,7 @@ fn the_milestones_picture_shows_each_play_in_its_cover_inside_a_thin_frame() {
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 5,
         include_all: false,
         show_lost_in_top: true,
@@ -256,6 +257,7 @@ fn the_account_picture_lists_every_thousand_without_a_chart() {
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 5,
         include_all: false,
         show_lost_in_top: true,
@@ -333,6 +335,7 @@ fn the_stars_picture_shows_a_section_for_each_kind_with_every_level() {
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 5,
         include_all: false,
         show_lost_in_top: true,
@@ -371,6 +374,7 @@ fn render_all_writes_three_pngs_of_the_right_size() {
         avatars: Some(avatars),
     };
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 5,
         include_all: false,
         show_lost_in_top: true,
@@ -446,6 +450,7 @@ fn render_all_writes_three_pngs_of_the_right_size() {
             }),
         );
         let wide = ShareOptions {
+            unranked: Default::default(),
             count: 12,
             include_all: false,
             show_lost_in_top: false,
@@ -465,4 +470,73 @@ fn render_all_writes_three_pngs_of_the_right_size() {
 fn corners(image: &Rendered) -> [(usize, usize); 4] {
     let (right, bottom) = (image.width as usize - 1, image.height as usize - 1);
     [(0, 0), (right, 0), (0, bottom), (right, bottom)]
+}
+
+#[test]
+fn the_unranked_pp_picture_follows_the_ticks_of_its_top() {
+    use osu_scans_app::combined::Sources;
+    use osu_scans_core::unranked_pp::Extra;
+
+    use_offscreen_platform().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let caches = Caches {
+        covers: None,
+        avatars: None,
+    };
+    let loved = |place: usize| PotentialRow {
+        extra: Some(Extra::Loved),
+        status: MapStatus::Loved,
+        beatmap_id: 500 + place as u32,
+        weight: 0.0,
+        weighted: 0.0,
+        ..weighted(place, false)
+    };
+    let potential = PotentialResult {
+        current_pp: 5000.0,
+        potential_pp: 5050.0,
+        current_accuracy: 98.0,
+        potential_accuracy: 98.1,
+        global_rank: Some(1234),
+        lost_in_top: 0,
+        extras_counted: true,
+        rows: Vec::new(),
+        online: Vec::new(),
+        extras: (1..=3).map(loved).collect(),
+    };
+    let folder = save(
+        &dir.path().join("scans"),
+        &scan(Vec::new(), Some(potential)),
+    )
+    .unwrap();
+    let options = |unranked: Sources| ShareOptions {
+        count: 5,
+        include_all: false,
+        show_lost_in_top: false,
+        stars: Default::default(),
+        unranked,
+    };
+    let written = render_with(
+        &folder,
+        &options(Sources {
+            loved: true,
+            ..Sources::default()
+        }),
+        &caches,
+        &mut Offline,
+    )
+    .unwrap()
+    .paths;
+    let unranked = written
+        .iter()
+        .find(|path| path.ends_with(UNRANKED_FILE))
+        .expect("an Unranked PP picture");
+    assert_eq!(size(unranked), (1960, 2 * (222 + 64 * 3)));
+    let written = render_with(&folder, &options(Sources::default()), &caches, &mut Offline)
+        .unwrap()
+        .paths;
+    assert!(!written.iter().any(|path| path.ends_with(UNRANKED_FILE)));
+    assert!(
+        !folder.join(UNRANKED_FILE).exists(),
+        "an old picture goes away"
+    );
 }

@@ -213,6 +213,7 @@ fn a_scan_with_a_history_gets_a_milestones_picture_a_row_taller_for_each_row_of_
 
     use_offscreen_platform().unwrap();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 12,
         include_all: false,
         show_lost_in_top: true,
@@ -305,6 +306,7 @@ fn a_milestone_dot_sits_on_the_line_it_marks() {
     const START: i64 = 1_500_000_000;
     use_offscreen_platform().unwrap();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 12,
         include_all: false,
         show_lost_in_top: true,
@@ -515,6 +517,7 @@ fn every_prepared_image_appears_pixel_for_pixel() {
     use_offscreen_platform().unwrap();
     let scan = synthetic_scan();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 12,
         include_all: false,
         show_lost_in_top: true,
@@ -593,6 +596,7 @@ fn the_backdrop_is_sized_for_the_rows_below_it() {
     use_offscreen_platform().unwrap();
     let scan = synthetic_scan();
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 12,
         include_all: false,
         show_lost_in_top: true,

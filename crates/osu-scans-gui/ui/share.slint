@@ -471,6 +471,10 @@ export component SharePotential inherits Window {
     in property <string> accuracy-delta;
     in property <bool> accuracy-rises;
     in property <string> lost-in-top;
+    in property <string> heading;
+    in property <string> subtitle;
+    in property <string> gain-label;
+    in property <string> count-label;
     out property <length> image-height: 222px + max(root.rows.length, 1) * 64px;
     width: 980px;
     height: root.image-height;
@@ -482,8 +486,8 @@ export component SharePotential inherits Window {
             x: 24px;
             y: 22px;
             width: 932px;
-            title: "Potential Top";
-            subtitle: "if peppy had kept my best plays";
+            title: root.heading;
+            subtitle: root.subtitle;
             nick: root.nick;
             date: root.date;
             avatar: root.avatar;
@@ -503,7 +507,7 @@ export component SharePotential inherits Window {
                 VerticalLayout {
                     alignment: center;
                     BigStat {
-                        label: "Now \u{2192} with lost plays";
+                        label: root.gain-label;
                         from: root.pp-from;
                         to: root.pp-to;
                         delta: root.pp-delta;
@@ -523,7 +527,7 @@ export component SharePotential inherits Window {
                 VerticalLayout {
                     alignment: center;
                     BigStat {
-                        label: "Lost plays in your top";
+                        label: root.count-label;
                         from: root.lost-in-top;
                     }
                 }

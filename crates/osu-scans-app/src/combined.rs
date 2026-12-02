@@ -1,11 +1,13 @@
 use osu_scans_core::maps::MapStatus;
 use osu_scans_core::potential::{Origin, Play, potential_with};
 use osu_scans_core::unranked_pp::Extra;
+use serde::{Deserialize, Serialize};
 
 use crate::pipeline::PotentialResult;
 use crate::rows::{LostRow, OnlineRow, PotentialRow};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Sources {
     pub lost: bool,
     pub loved: bool,

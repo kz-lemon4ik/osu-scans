@@ -1100,6 +1100,7 @@ fn synthetic_pictures(folder: PathBuf) {
     thread::spawn(move || {
         use_offscreen_platform().unwrap();
         let options = ShareOptions {
+            unranked: Default::default(),
             count: 6,
             include_all: true,
             show_lost_in_top: false,
@@ -1266,6 +1267,7 @@ fn render_fade_snapshots() {
     ];
     for (count, file, name) in wanted {
         let options = ShareOptions {
+            unranked: Default::default(),
             count,
             include_all: true,
             show_lost_in_top: false,
@@ -1569,6 +1571,7 @@ fn render_milestones_snapshot() {
     let mut scan = fake_scan(false);
     scan.timeline = Some(milestones_timeline());
     let options = ShareOptions {
+        unranked: Default::default(),
         count: 6,
         include_all: true,
         show_lost_in_top: false,

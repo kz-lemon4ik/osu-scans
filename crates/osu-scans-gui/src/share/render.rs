@@ -27,8 +27,8 @@ use crate::share::account::{self, account_card};
 use crate::share::art::{self, Art};
 use crate::share::milestones::{self, Lane, Mark, MilestonePlay, Ring, milestones_card};
 use crate::share::model::{
-    ShareOptions, ShareRow, cover_keys, lost_empty_text, lost_rows, mods_width, player_summary,
-    potential_rows, stats, subtitle, subtitle_with,
+    ShareOptions, ShareRow, Stats, cover_keys, lost_empty_text, lost_rows, mods_width,
+    player_summary, potential_rows, stats, subtitle, subtitle_with, unranked_picture,
 };
 use crate::share::rasters::{self, CachedCovers, CoverKey, Fetch, HttpFetch};
 use crate::share::stars::StarChoice;
@@ -51,18 +51,21 @@ pub const BADGE_FILE: &str = "summary_badge.png";
 pub const MILESTONES_FILE: &str = "milestones.png";
 pub const ACCOUNT_FILE: &str = "milestones_account.png";
 pub const STARS_FILE: &str = "milestones_stars.png";
+pub const UNRANKED_FILE: &str = "unranked_top.png";
 
 pub const SUMMARY_SECTION: &str = "Summary";
 const LOST_SECTION: &str = "Lost scores";
 const MILESTONES_SECTION: &str = "Milestones";
+const UNRANKED_SECTION: &str = "Unranked PP";
 
-const IMAGES: [(&str, &str, &str, &str); 6] = [
+const IMAGES: [(&str, &str, &str, &str); 7] = [
     (BADGE_FILE, "Badge", "badge", SUMMARY_SECTION),
     (MILESTONES_FILE, "Plays", "milestones", MILESTONES_SECTION),
     (ACCOUNT_FILE, "Account", "account", MILESTONES_SECTION),
     (STARS_FILE, "Stars", "stars", MILESTONES_SECTION),
     (LOST_FILE, "Lost scores", "lost", LOST_SECTION),
     (POTENTIAL_FILE, "Potential Top", "potential", LOST_SECTION),
+    (UNRANKED_FILE, "Potential Top", "unranked", UNRANKED_SECTION),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,7 +76,7 @@ pub struct ShareImage {
     pub path: PathBuf,
 }
 
-pub const PICTURES_VERSION: u32 = 6;
+pub const PICTURES_VERSION: u32 = 7;
 const VERSION_FILE: &str = "pictures.version";
 
 pub fn drawn_version(folder: &Path) -> u32 {
@@ -288,6 +291,50 @@ fn share_art(art: &Art) -> ShareArt {
     }
 }
 
+struct TopWords<'a> {
+    title: &'a str,
+    subtitle: &'a str,
+    gain: &'a str,
+    count: &'a str,
+}
+
+struct Header<'a> {
+    nick: &'a str,
+    day: &'a str,
+    prepared: &'a Prepared,
+    art: &'a Art,
+}
+
+fn top_picture(
+    rows: &[ShareRow],
+    card: &Stats,
+    words: TopWords,
+    header: Header,
+) -> Result<SharePotential> {
+    let top = SharePotential::new()?;
+    top.set_avatar(avatar(&header.prepared.header_avatar));
+    top.set_art(share_art(header.art));
+    top.set_mods_width(mods_width(rows));
+    top.set_rows(items(rows, header.prepared, header.art));
+    top.set_backdrop(wide_backdrop(top.get_image_height()));
+    top.set_backdrop_height(backdrop_height(top.get_image_height()));
+    top.set_nick(header.nick.into());
+    top.set_date(header.day.into());
+    top.set_heading(words.title.into());
+    top.set_subtitle(words.subtitle.into());
+    top.set_gain_label(words.gain.into());
+    top.set_count_label(words.count.into());
+    top.set_pp_from(card.pp_from.as_str().into());
+    top.set_pp_to(card.pp_to.as_str().into());
+    top.set_pp_delta(card.pp_delta.as_str().into());
+    top.set_accuracy_from(card.accuracy_from.as_str().into());
+    top.set_accuracy_to(card.accuracy_to.as_str().into());
+    top.set_accuracy_delta(card.accuracy_delta.as_str().into());
+    top.set_accuracy_rises(card.accuracy_rises);
+    top.set_lost_in_top(card.lost_in_top.as_str().into());
+    Ok(top)
+}
+
 pub fn render_images(
     scan: &SavedScan,
     options: &ShareOptions,
@@ -313,26 +360,42 @@ pub fn render_images(
     images.push(draw(&lost, 980.0, lost.get_image_height(), LOST_FILE)?);
 
     if let Some(potential) = &scan.potential {
-        let rows = potential_rows(scan, options);
-        let card = stats(potential);
-        let top = SharePotential::new()?;
-        top.set_avatar(avatar(&prepared.header_avatar));
-        top.set_art(share_art(&art));
-        top.set_mods_width(mods_width(&rows));
-        top.set_rows(items(&rows, prepared, &art));
-        top.set_backdrop(wide_backdrop(top.get_image_height()));
-        top.set_backdrop_height(backdrop_height(top.get_image_height()));
-        top.set_nick(SharedString::from(scan.player_name.as_str()));
-        top.set_date(day.as_str().into());
-        top.set_pp_from(card.pp_from.as_str().into());
-        top.set_pp_to(card.pp_to.as_str().into());
-        top.set_pp_delta(card.pp_delta.as_str().into());
-        top.set_accuracy_from(card.accuracy_from.as_str().into());
-        top.set_accuracy_to(card.accuracy_to.as_str().into());
-        top.set_accuracy_delta(card.accuracy_delta.as_str().into());
-        top.set_accuracy_rises(card.accuracy_rises);
-        top.set_lost_in_top(card.lost_in_top.as_str().into());
+        let top = top_picture(
+            &potential_rows(scan, options),
+            &stats(potential),
+            TopWords {
+                title: "Potential Top",
+                subtitle: "if peppy had kept my best plays",
+                gain: "Now \u{2192} with lost plays",
+                count: "Lost plays in your top",
+            },
+            Header {
+                nick: &scan.player_name,
+                day: &day,
+                prepared,
+                art: &art,
+            },
+        )?;
         images.push(draw(&top, 980.0, top.get_image_height(), POTENTIAL_FILE)?);
+        if let Some(picture) = unranked_picture(scan, options) {
+            let top = top_picture(
+                &picture.rows,
+                &picture.stats,
+                TopWords {
+                    title: "Unranked PP",
+                    subtitle: &picture.subtitle,
+                    gain: "Now \u{2192} with these plays",
+                    count: "New in your top",
+                },
+                Header {
+                    nick: &scan.player_name,
+                    day: &day,
+                    prepared,
+                    art: &art,
+                },
+            )?;
+            images.push(draw(&top, 980.0, top.get_image_height(), UNRANKED_FILE)?);
+        }
 
         let badge = ShareBadge::new()?;
         let summary = player_summary(scan);
@@ -676,6 +739,13 @@ pub fn render_with(
             .with_context(|| format!("cannot write {}", path.display()))?;
         written.push(path);
     }
+    for (file, ..) in IMAGES {
+        let path = folder.join(file);
+        if !written.contains(&path) && path.exists() {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("cannot remove {}", path.display()))?;
+        }
+    }
     let version = folder.join(VERSION_FILE);
     write_atomic(&version, PICTURES_VERSION.to_string().as_bytes())
         .with_context(|| format!("cannot write {}", version.display()))?;
@@ -795,6 +865,7 @@ pub fn render_folder(args: &RenderArgs) -> Result<Output> {
         include_all: scan.include_all,
         show_lost_in_top,
         stars: StarChoice::of(&settings),
+        unranked: settings.unranked_top,
     };
     use_offscreen_platform()?;
     render_all(&args.folder, &options, args.cached)
@@ -806,7 +877,7 @@ mod tests {
 
     use super::{
         ACCOUNT_FILE, BADGE_FILE, Choice, LOST_FILE, MILESTONES_FILE, POTENTIAL_FILE, Prepared,
-        RenderArgs, Rendered, STARS_FILE, guarded, images_in, png,
+        RenderArgs, Rendered, STARS_FILE, UNRANKED_FILE, guarded, images_in, png,
     };
 
     fn parse(args: &[&str]) -> Result<RenderArgs, String> {
@@ -872,6 +943,7 @@ mod tests {
         std::fs::write(dir.path().join(MILESTONES_FILE), b"x").unwrap();
         std::fs::write(dir.path().join(ACCOUNT_FILE), b"x").unwrap();
         std::fs::write(dir.path().join(STARS_FILE), b"x").unwrap();
+        std::fs::write(dir.path().join(UNRANKED_FILE), b"x").unwrap();
         let found = images_in(dir.path());
         let labels: Vec<_> = found.iter().map(|image| image.label).collect();
         assert_eq!(
@@ -882,6 +954,7 @@ mod tests {
                 "Account",
                 "Stars",
                 "Lost scores",
+                "Potential Top",
                 "Potential Top"
             ]
         );
@@ -894,7 +967,8 @@ mod tests {
                 "account",
                 "stars",
                 "lost",
-                "potential"
+                "potential",
+                "unranked"
             ]
         );
         let sections: Vec<_> = found.iter().map(|image| image.section).collect();
@@ -906,7 +980,8 @@ mod tests {
                 "Milestones",
                 "Milestones",
                 "Lost scores",
-                "Lost scores"
+                "Lost scores",
+                "Unranked PP"
             ]
         );
     }

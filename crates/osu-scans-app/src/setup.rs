@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail, ensure};
 use osu_scans_core::files::write_atomic;
 use serde::{Deserialize, Serialize};
 
+use crate::combined::Sources;
+
 use crate::detect;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -36,6 +38,7 @@ pub struct Settings {
     pub strict_stars: bool,
     pub loved_stars: bool,
     pub unranked_stars: bool,
+    pub unranked_top: Sources,
     pub version_seen: Option<String>,
 }
 
@@ -56,6 +59,10 @@ impl Default for Settings {
             strict_stars: false,
             loved_stars: false,
             unranked_stars: false,
+            unranked_top: Sources {
+                loved: true,
+                ..Sources::default()
+            },
             version_seen: None,
         }
     }
@@ -522,6 +529,11 @@ mod tests {
             include_all: true,
             scores_to_show: 25,
             window_size: Some((1_480, 900)),
+            unranked_top: crate::combined::Sources {
+                practice: true,
+                lost: true,
+                ..crate::combined::Sources::default()
+            },
             ..Settings::default()
         };
         save_settings(&path, &settings).unwrap();
@@ -538,6 +550,13 @@ mod tests {
         assert_eq!(settings.scores_to_show, 10);
         assert!(
             !settings.include_all && !settings.check_missing && !settings.show_lost_in_top_image
+        );
+        assert_eq!(
+            settings.unranked_top,
+            crate::combined::Sources {
+                loved: true,
+                ..crate::combined::Sources::default()
+            }
         );
     }
 

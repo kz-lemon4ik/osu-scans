@@ -8,7 +8,7 @@ use osu_scans_core::grade::Grade;
 use crate::share::rasters::CoverKey;
 use crate::share::stars::StarChoice;
 use crate::table::tenths;
-use crate::view::{lost_text, status_mark};
+use crate::view::{lost_text, play_mark, status_mark};
 
 pub const MAX_IMAGE_ROWS: usize = 250;
 pub const MOD_ICON_WIDTH: f32 = 30.0;
@@ -20,6 +20,7 @@ pub struct ShareOptions {
     pub include_all: bool,
     pub show_lost_in_top: bool,
     pub stars: StarChoice,
+    pub unranked: Sources,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +69,11 @@ pub fn cover_keys(scan: &SavedScan, options: &ShareOptions) -> Vec<CoverKey> {
     let mut keys: Vec<CoverKey> = lost_rows(scan, options)
         .into_iter()
         .chain(potential_rows(scan, options))
+        .chain(
+            unranked_picture(scan, options)
+                .map(|picture| picture.rows)
+                .unwrap_or_default(),
+        )
         .filter_map(|row| row.cover)
         .collect();
     keys.sort_unstable();
@@ -155,22 +161,102 @@ fn signed(value: f64, places: usize) -> String {
 }
 
 pub fn stats(potential: &PotentialResult) -> Stats {
+    card(
+        (potential.current_pp, potential.potential_pp),
+        (potential.current_accuracy, potential.potential_accuracy),
+        potential.lost_in_top,
+    )
+}
+
+fn card(pp: (f64, f64), accuracy: (f64, f64), count: usize) -> Stats {
     Stats {
-        pp_from: thousands(potential.current_pp),
-        pp_to: format!("{} pp", thousands(potential.potential_pp)),
-        pp_delta: format!(
-            "({})",
-            signed(potential.potential_pp - potential.current_pp, 1)
-        ),
-        accuracy_from: format!("{:.2}%", potential.current_accuracy),
-        accuracy_to: format!("{:.2}%", potential.potential_accuracy),
-        accuracy_delta: format!(
-            "({}%)",
-            signed(potential.potential_accuracy - potential.current_accuracy, 2)
-        ),
-        accuracy_rises: potential.potential_accuracy >= potential.current_accuracy,
-        lost_in_top: potential.lost_in_top.to_string(),
+        pp_from: thousands(pp.0),
+        pp_to: format!("{} pp", thousands(pp.1)),
+        pp_delta: format!("({})", signed(pp.1 - pp.0, 1)),
+        accuracy_from: format!("{:.2}%", accuracy.0),
+        accuracy_to: format!("{:.2}%", accuracy.1),
+        accuracy_delta: format!("({}%)", signed(accuracy.1 - accuracy.0, 2)),
+        accuracy_rises: accuracy.1 >= accuracy.0,
+        lost_in_top: count.to_string(),
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnrankedPicture {
+    pub stats: Stats,
+    pub subtitle: String,
+    pub rows: Vec<ShareRow>,
+}
+
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub fn unranked_picture(scan: &SavedScan, options: &ShareOptions) -> Option<UnrankedPicture> {
+    let top = scan
+        .potential
+        .as_ref()
+        .filter(|top| !top.extras.is_empty())?;
+    let sources = options.unranked;
+    let kinds: Vec<&str> = [
+        (sources.loved, "Loved"),
+        (sources.unranked, "Unranked"),
+        (sources.practice, "practice"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    if kinds.is_empty() {
+        return None;
+    }
+    let counted = combined(top, &scan.lost, sources);
+    let rows = counted
+        .rows
+        .iter()
+        .filter(|row| row.lost || row.extra.is_some())
+        .take(options.count.min(MAX_IMAGE_ROWS))
+        .map(|row| ShareRow {
+            place: row.place.to_string(),
+            cover: row.beatmapset_id.map(CoverKey::Set),
+            grade: row.grade,
+            title: row.title.clone(),
+            artist: row.artist.clone(),
+            version: row.version.clone(),
+            creator: row.creator.clone(),
+            ago: since(scan, row.unix_time),
+            mods: mod_acronyms(&row.mods),
+            accuracy: format!("{:.2}%", row.accuracy),
+            pp: format!("{:.0}", row.pp),
+            sub_red: row
+                .kept_pp
+                .filter(|_| row.lost)
+                .map_or_else(String::new, |kept| lost_text(row.pp, kept)),
+            lost: row.lost,
+            mark: play_mark(Some(row.status), row.extra).0,
+        })
+        .collect();
+    let accuracy = if counted.rows.is_empty() {
+        top.current_accuracy
+    } else {
+        counted.accuracy
+    };
+    Some(UnrankedPicture {
+        stats: card(
+            (top.current_pp, counted.pp),
+            (top.current_accuracy, accuracy),
+            counted.added,
+        ),
+        subtitle: format!(
+            "if my {} plays counted{}",
+            listed(&kinds),
+            if sources.lost { ", lost ones too" } else { "" }
+        ),
+        rows,
+    })
 }
 
 pub fn subtitle(scan: &SavedScan, options: &ShareOptions) -> String {
@@ -265,7 +351,7 @@ mod tests {
 
     use super::{
         MAX_IMAGE_ROWS, ShareOptions, StarChoice, lost_count, lost_empty_text, lost_rows,
-        mods_width, potential_rows, stats, subtitle, subtitle_with,
+        mods_width, potential_rows, stats, subtitle, subtitle_with, unranked_picture,
     };
 
     const MADE_AT: i64 = 1_794_649_471;
@@ -372,7 +458,154 @@ mod tests {
             include_all,
             show_lost_in_top,
             stars: StarChoice::default(),
+            unranked: osu_scans_app::combined::Sources::default(),
         }
+    }
+
+    #[test]
+    fn the_unranked_picture_counts_the_plays_the_window_ticks() {
+        use osu_scans_app::combined::Sources;
+        use osu_scans_core::unranked_pp::Extra;
+        let extra = |pp: f64, id: u32, kind: Extra, status: MapStatus| PotentialRow {
+            pp,
+            beatmap_id: id,
+            beatmapset_id: Some(id),
+            title: format!("Extra {id}"),
+            extra: Some(kind),
+            status,
+            weight: 0.0,
+            weighted: 0.0,
+            ..weighted(1, false, "")
+        };
+        let mut pink = extra(400.0, 11, Extra::Loved, MapStatus::Loved);
+        pink.lost = true;
+        pink.kept_pp = Some(300.0);
+        pink.kept = Some(Box::new(PotentialRow {
+            title: "Kept 11".into(),
+            ..extra(300.0, 11, Extra::Loved, MapStatus::Loved)
+        }));
+        let mut top = potential(Vec::new(), Some(1));
+        top.online = vec![osu_scans_app::rows::OnlineRow {
+            place: 1,
+            pp: 500.0,
+            weight: 1.0,
+            weighted: 500.0,
+            beatmap_id: 1,
+            beatmapset_id: Some(1),
+            artist: "Artist".into(),
+            title: "Ranked 1".into(),
+            version: "Insane".into(),
+            creator: "Mapper".into(),
+            mods: String::new(),
+            accuracy: 99.0,
+            grade: Grade::S,
+            hits: hits(),
+            score: 1,
+            max_combo: 1,
+            beatmap_md5: None,
+            score_page: None,
+            unix_time: MADE_AT - 86_400,
+            played: String::new(),
+        }];
+        top.current_pp = 500.0;
+        top.extras = vec![
+            pink,
+            extra(350.0, 12, Extra::Practice, MapStatus::Unknown),
+            extra(200.0, 13, Extra::Unranked, MapStatus::Graveyard),
+        ];
+        let shown = scan(Vec::new(), Some(top));
+        let picture = |unranked: Sources| {
+            unranked_picture(
+                &shown,
+                &ShareOptions {
+                    unranked,
+                    ..options(10, false, false)
+                },
+            )
+        };
+        let marks = |rows: &[super::ShareRow]| {
+            rows.iter()
+                .map(|row| (row.place.clone(), row.title.clone(), row.mark, row.lost))
+                .collect::<Vec<_>>()
+        };
+        let loved = picture(Sources {
+            loved: true,
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(loved.subtitle, "if my Loved plays counted");
+        assert_eq!(
+            marks(&loved.rows),
+            [("2".to_owned(), "Kept 11".to_owned(), 2, false)],
+            "the picture lists the plays it adds, at their places"
+        );
+        assert_eq!(
+            (
+                loved.stats.pp_from.as_str(),
+                loved.stats.pp_to.as_str(),
+                loved.stats.pp_delta.as_str(),
+                loved.stats.lost_in_top.as_str()
+            ),
+            ("500", "785 pp", "(+285.0)", "1")
+        );
+        let all = picture(Sources {
+            loved: true,
+            unranked: true,
+            practice: true,
+            lost: true,
+        })
+        .unwrap();
+        assert_eq!(
+            all.subtitle,
+            "if my Loved, Unranked and practice plays counted, lost ones too"
+        );
+        assert_eq!(
+            marks(&all.rows),
+            [
+                ("2".to_owned(), "Extra 11".to_owned(), 2, true),
+                ("3".to_owned(), "Extra 12".to_owned(), 4, false),
+                ("4".to_owned(), "Extra 13".to_owned(), 0, false)
+            ]
+        );
+        let first = unranked_picture(
+            &shown,
+            &ShareOptions {
+                unranked: Sources {
+                    unranked: true,
+                    practice: true,
+                    ..Sources::default()
+                },
+                ..options(1, false, false)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            marks(&first.rows),
+            [("2".to_owned(), "Extra 12".to_owned(), 4, false)]
+        );
+        assert!(!all.rows[0].sub_red.is_empty() && all.rows[1].sub_red.is_empty());
+        assert_eq!(all.stats.lost_in_top, "3");
+        let two = picture(Sources {
+            unranked: true,
+            practice: true,
+            ..Sources::default()
+        })
+        .unwrap();
+        assert_eq!(two.subtitle, "if my Unranked and practice plays counted");
+        assert!(picture(Sources::default()).is_none());
+        assert!(
+            unranked_picture(
+                &scan(Vec::new(), Some(potential(Vec::new(), Some(1)))),
+                &ShareOptions {
+                    unranked: Sources {
+                        loved: true,
+                        ..Sources::default()
+                    },
+                    ..options(10, false, false)
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]

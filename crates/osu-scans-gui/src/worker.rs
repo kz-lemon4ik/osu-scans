@@ -401,6 +401,9 @@ pub fn create_images(
         include_all: scan.include_all,
         show_lost_in_top: job.show_lost_in_top,
         stars: Default::default(),
+        unranked: osu_scans_app::setup::config_file()
+            .map(|path| osu_scans_app::setup::load_settings(&path).unranked_top)
+            .unwrap_or_default(),
     };
     if let Some(dir) = cache::covers_dir() {
         let mut keys = cover_keys(scan, &options);
