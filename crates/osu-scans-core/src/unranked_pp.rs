@@ -264,7 +264,7 @@ mod tests {
             play.header.mods = Mods::from_bits(mods);
             play
         };
-        let replays = [
+        let mut replays = [
             at(
                 replay("loved", "Extra", Some(250.0)),
                 1_100_000,
@@ -290,6 +290,8 @@ mod tests {
                 0,
             ),
         ];
+        replays[2].header.count_300 = 95;
+        replays[2].header.count_100 = 5;
         let plays = extra_plays(&replays, &catalog);
         let found = lost::find(&replays, &catalog);
         let kept = kept_plays(&plays, &replays, &catalog, &found);
@@ -304,7 +306,7 @@ mod tests {
             ),
             (2, Extra::Loved, 11, 270.0)
         );
-        assert!((instead.play.accuracy - 93.333).abs() < 0.01);
+        assert!((instead.play.accuracy - 96.667).abs() < 0.01);
         assert!(!kept.contains_key(&3));
     }
 

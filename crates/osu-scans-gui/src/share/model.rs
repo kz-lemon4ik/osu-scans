@@ -585,6 +585,34 @@ mod tests {
         );
         assert!(!all.rows[0].sub_red.is_empty() && all.rows[1].sub_red.is_empty());
         assert_eq!(all.stats.lost_in_top, "3");
+        let with_ranked = scan(
+            vec![LostRow {
+                beatmap_id: Some(5),
+                ..lost(450.0, MapStatus::Ranked, "")
+            }],
+            shown.potential.clone(),
+        );
+        let ranked_too = |lost: bool| {
+            let picture = unranked_picture(
+                &with_ranked,
+                &ShareOptions {
+                    unranked: Sources {
+                        loved: true,
+                        lost,
+                        ..Sources::default()
+                    },
+                    ..options(10, false, false)
+                },
+            )
+            .unwrap();
+            marks(&picture.rows)
+        };
+        assert_eq!(
+            ranked_too(true)[0],
+            ("2".to_owned(), "Title 450".to_owned(), 1, true),
+            "with Lost on, a lost ranked play is one of the added plays"
+        );
+        assert!(ranked_too(false).iter().all(|row| row.1 != "Title 450"));
         let two = picture(Sources {
             unranked: true,
             practice: true,
