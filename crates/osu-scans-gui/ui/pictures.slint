@@ -46,6 +46,37 @@ component StarPicks inherits HorizontalLayout {
             State.stars-loved-picked(on);
         }
     }
+    if State.has-unranked-stars: LabeledTick {
+        label: "With Unranked";
+        checked: State.stars-unranked;
+        toggled(on) => {
+            State.stars-unranked-picked(on);
+        }
+    }
+}
+
+component TopPicks inherits HorizontalLayout {
+    spacing: 20px;
+    alignment: start;
+    for chip in State.top-chips: HorizontalLayout {
+        spacing: 10px;
+        if chip.apart: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 1px;
+                height: 18px;
+                background: T.togb;
+            }
+        }
+        LabeledTick {
+            height: 26px;
+            label: chip.label;
+            checked: chip.on;
+            toggled => {
+                State.toggle-top-source(chip.index);
+            }
+        }
+    }
 }
 
 component PicturesButton inherits VerticalLayout {
@@ -151,6 +182,14 @@ component PreviewCard inherits Rectangle {
         if root.item.group == "Lost scores": VerticalLayout {
             alignment: center;
             PlaysPicker { }
+        }
+        if root.item.group == "Unranked PP": VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 24px;
+                TopPicks { }
+                PlaysPicker { }
+            }
         }
         Rectangle { horizontal-stretch: 1; }
     }

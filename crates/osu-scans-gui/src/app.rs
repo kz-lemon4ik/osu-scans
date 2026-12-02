@@ -200,21 +200,35 @@ pub fn run() -> Result<()> {
 }
 
 fn refresh_chips(state: &State, fresh: ModelRc<crate::SourceChip>) {
-    let shown = state.get_chips();
+    if let Some(fresh) = changed_chips(&state.get_chips(), fresh) {
+        state.set_chips(fresh);
+    }
+}
+
+fn refresh_top_chips(state: &State, fresh: ModelRc<crate::SourceChip>) {
+    if let Some(fresh) = changed_chips(&state.get_top_chips(), fresh) {
+        state.set_top_chips(fresh);
+    }
+}
+
+fn changed_chips(
+    shown: &ModelRc<crate::SourceChip>,
+    fresh: ModelRc<crate::SourceChip>,
+) -> Option<ModelRc<crate::SourceChip>> {
     let same = shown.row_count() == fresh.row_count()
         && shown
             .iter()
             .zip(fresh.iter())
             .all(|(old, new)| old.index == new.index);
     if !same {
-        state.set_chips(fresh);
-        return;
+        return Some(fresh);
     }
     for (row, chip) in fresh.iter().enumerate() {
         if shown.row_data(row).as_ref() != Some(&chip) {
             shown.set_row_data(row, chip);
         }
     }
+    None
 }
 
 impl Session {
@@ -749,6 +763,8 @@ impl Session {
         state.on_set_tab(move |index| session.show_tab(Tab::from_index(index)));
         let session = self.clone();
         state.on_toggle_source(move |index| session.toggle_source(index));
+        let session = self.clone();
+        state.on_toggle_top_source(move |index| session.toggle_top_source(index));
         let session = self.clone();
         state.on_sort_by(move |index| session.sort_by(Column::from_index(index)));
         let session = self.clone();
@@ -1970,11 +1986,34 @@ impl Session {
             .set(Some(self.table.borrow().all_sources()));
         self.show_rows(tab);
         if tab == Tab::UnrankedTop {
-            let top = self.table.borrow().sources(tab);
-            self.change_settings(|settings| settings.unranked_top = top);
-            if self.window.global::<State>().get_has_images() {
-                self.draw_images();
-            }
+            self.unranked_top_changed();
+        }
+    }
+
+    fn toggle_top_source(&self, index: i32) {
+        let Some(source) = PlaySource::from_index(index) else {
+            return;
+        };
+        self.table.borrow_mut().toggle(Tab::UnrankedTop, source);
+        self.chosen_sources
+            .set(Some(self.table.borrow().all_sources()));
+        let tab = self.tab.get();
+        if tab == Tab::UnrankedTop {
+            self.show_rows(tab);
+        } else {
+            refresh_top_chips(
+                &self.window.global::<State>(),
+                chips(&self.table.borrow(), Tab::UnrankedTop),
+            );
+        }
+        self.unranked_top_changed();
+    }
+
+    fn unranked_top_changed(&self) {
+        let top = self.table.borrow().sources(Tab::UnrankedTop);
+        self.change_settings(|settings| settings.unranked_top = top);
+        if self.window.global::<State>().get_has_images() {
+            self.draw_images();
         }
     }
 
@@ -1990,6 +2029,7 @@ impl Session {
         state.set_tab(tab.index() as i32);
         state.set_foot(foot(&self.table.borrow(), tab));
         refresh_chips(&state, chips(&self.table.borrow(), tab));
+        refresh_top_chips(&state, chips(&self.table.borrow(), Tab::UnrankedTop));
         let lost = self.table.borrow().lost_total();
         state.set_lost_count(lost as i32);
         self.show_empty(tab);
@@ -6220,6 +6260,44 @@ mod tests {
         session.chosen_sources.set(None);
         session.show_scan(0, None, &extras_scan());
         assert_eq!(session.table.borrow().sources(Tab::UnrankedTop), kept);
+    }
+
+    #[test]
+    fn the_pictures_page_ticks_the_same_top_as_the_window() {
+        let (window, session, _root) = session(1440.0);
+        let state = window.global::<State>();
+        let labels = |chips: slint::ModelRc<crate::SourceChip>| {
+            (0..chips.row_count())
+                .map(|index| chips.row_data(index).unwrap())
+                .map(|chip| (chip.label.to_string(), chip.on))
+                .collect::<Vec<_>>()
+        };
+        session.show_scan(0, None, &extras_scan());
+        assert_eq!(
+            labels(state.get_top_chips()),
+            [
+                ("Loved \u{b7} 1".to_owned(), true),
+                ("Unranked".to_owned(), false),
+                ("Practice".to_owned(), false),
+            ]
+        );
+        state.invoke_toggle_top_source(4);
+        assert!(
+            setup::load_settings(&setup::config_file().unwrap())
+                .unranked_top
+                .practice
+        );
+        assert_eq!(
+            labels(state.get_top_chips())[2],
+            ("Practice \u{b7} 1".to_owned(), true)
+        );
+        state.invoke_set_tab(2);
+        assert_eq!(labels(state.get_chips()), labels(state.get_top_chips()));
+        state.invoke_toggle_source(4);
+        assert_eq!(
+            labels(state.get_top_chips())[2],
+            ("Practice".to_owned(), false)
+        );
     }
 
     #[test]

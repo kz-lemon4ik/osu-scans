@@ -918,6 +918,72 @@ mod tests {
     }
 
     #[test]
+    fn the_unranked_group_carries_the_ticks_of_its_top_and_the_plays_box() {
+        let window = images_window(1400.0, &[]);
+        let state = window.global::<State>();
+        let make = |label: &str, section: &str, group: &str| Preview {
+            label: label.into(),
+            section: section.into(),
+            group: group.into(),
+            hidden: false,
+            image: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+                400, 60,
+            )),
+            width: 400.0,
+            height: 60.0,
+            ready: true,
+        };
+        state.set_has_images(true);
+        state.set_has_unranked_stars(true);
+        state.set_previews(ModelRc::new(VecModel::from(vec![
+            make("Plays", "Milestones", "Milestones"),
+            make("Unranked Top", "Unranked PP", "Unranked PP"),
+        ])));
+        let chip = |index: i32, label: &str, on: bool, apart: bool| SourceChip {
+            index,
+            label: label.into(),
+            on,
+            apart,
+            ..SourceChip::default()
+        };
+        state.set_top_chips(ModelRc::new(VecModel::from(vec![
+            chip(2, "Loved \u{b7} 10", true, false),
+            chip(4, "Practice", false, false),
+            chip(1, "Lost", false, true),
+        ])));
+        let picked: Rc<std::cell::RefCell<Vec<i32>>> = Rc::default();
+        let seen = picked.clone();
+        state.on_toggle_top_source(move |index| seen.borrow_mut().push(index));
+        show_pictures(&state, true);
+        settle();
+        let top = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("no {label}"))
+                .absolute_position()
+                .y
+        };
+        assert!(top("Pictures: Milestones") <= top("With Unranked"));
+        let heading = top("Pictures: Unranked PP");
+        let picture = top("Unranked Top picture");
+        for label in ["Loved \u{b7} 10", "Practice", "Lost"] {
+            let tick = top(label);
+            assert!(heading <= tick && tick < picture, "{label}");
+        }
+        let plays = ElementHandle::find_by_element_type_name(&window, "ScoresBox")
+            .next()
+            .unwrap()
+            .absolute_position()
+            .y;
+        assert!(heading <= plays && plays < picture);
+        ElementHandle::find_by_accessible_label(&window, "Practice")
+            .next()
+            .unwrap()
+            .invoke_accessible_default_action();
+        assert_eq!(*picked.borrow(), [4]);
+    }
+
+    #[test]
     fn the_first_picture_of_a_section_carries_its_heading() {
         let window = images_window(1400.0, &[]);
         let state = window.global::<State>();

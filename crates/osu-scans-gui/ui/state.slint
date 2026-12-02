@@ -219,6 +219,8 @@ export global State {
     in-out property <string> tile-unranked;
     in-out property <[SourceChip]> chips;
     callback toggle-source(int);
+    in-out property <[SourceChip]> top-chips;
+    callback toggle-top-source(int);
     callback see-history();
     callback see-pictures();
     callback chart-hover(float);
