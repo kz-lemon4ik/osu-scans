@@ -9,7 +9,7 @@ export component StatusMark inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: root.icon == 2 ? 15px : 18px;
         height: self.width;
-        source: root.icon == 1 ? @image-url("../assets/i-chevrons-up.svg") : root.icon == 2 ? @image-url("../assets/i-heart.svg") : root.icon == 3 ? @image-url("../assets/i-trend-down.svg") : @image-url("../assets/i-circle-help.svg");
+        source: root.icon == 1 ? @image-url("../assets/i-chevrons-up.svg") : root.icon == 2 ? @image-url("../assets/i-heart.svg") : root.icon == 3 ? @image-url("../assets/i-trend-down.svg") : root.icon == 4 ? @image-url("../assets/i-dumbbell.svg") : @image-url("../assets/i-circle-help.svg");
         colorize: root.icon == 1 ? #66ccff : root.icon == 2 ? #ff66ab : root.icon == 3 ? T.down : T.meta;
         image-fit: contain;
     }

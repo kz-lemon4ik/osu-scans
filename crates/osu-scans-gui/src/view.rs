@@ -100,6 +100,14 @@ thread_local! {
         .collect();
 }
 
+pub fn play_mark(status: Option<MapStatus>, extra: Option<Extra>) -> (i32, &'static str) {
+    if extra == Some(Extra::Practice) {
+        (4, "Practice")
+    } else {
+        status_mark(status)
+    }
+}
+
 pub fn status_mark(status: Option<MapStatus>) -> (i32, &'static str) {
     match status {
         Some(MapStatus::Ranked) => (1, "Ranked"),
@@ -214,7 +222,7 @@ pub fn row(item: &Item) -> ScoreRow {
             *lost,
         ),
     };
-    let mark = status_mark(item.status);
+    let mark = play_mark(item.status, item.extra);
     ScoreRow {
         rank: rank.into(),
         grade,
@@ -273,7 +281,7 @@ pub fn score_info(item: &Item) -> ScoreInfo {
                 .map_or_else(String::new, |kept| kept_tip(kept, kept)),
         ),
     };
-    let mark = status_mark(item.status);
+    let mark = play_mark(item.status, item.extra);
     ScoreInfo {
         rank: rank.into(),
         grade,
@@ -1150,17 +1158,29 @@ mod tests {
     }
 
     #[test]
-    fn a_practice_play_is_marked_and_keeps_the_status_of_its_map() {
+    fn a_practice_play_has_its_own_mark_and_an_unranked_one_keeps_its_status() {
         let mut item = crate::table::Item::weighted_for_tests(3, 300.0, 0.0, 0.0);
         item.extra = Some(Extra::Practice);
-        item.status = Some(MapStatus::Graveyard);
+        item.status = Some(MapStatus::Unknown);
         let shown = row(&item);
         assert!(shown.practice);
         assert_eq!(
             (shown.status_icon, shown.status_tip.as_str()),
-            (0, "Graveyard")
+            (4, "Practice")
+        );
+        let sheet = score_info(&item);
+        assert_eq!(
+            (sheet.status_icon, sheet.status_tip.as_str()),
+            (4, "Practice")
         );
         assert!(shown.pp_tip.is_empty());
+        item.extra = Some(Extra::Unranked);
+        item.status = Some(MapStatus::Graveyard);
+        let grave = row(&item);
+        assert_eq!(
+            (grave.status_icon, grave.status_tip.as_str()),
+            (0, "Graveyard")
+        );
         item.extra = Some(Extra::Loved);
         item.status = Some(MapStatus::Loved);
         let loved = row(&item);
