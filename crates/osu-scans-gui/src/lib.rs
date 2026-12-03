@@ -151,7 +151,11 @@ mod tests {
         activate(&window, "Milestones");
         activate(&window, "Lost scores");
         activate(&window, "Unranked PP");
-        assert_eq!(*calls.borrow(), ["see-history", "see-full-results"]);
+        assert_eq!(
+            *calls.borrow(),
+            ["see-history", "see-full-results", "see-full-results"],
+            "an earlier scan opens Unranked PP to scan again"
+        );
 
         window.window().set_size(LogicalSize::new(1400.0, 800.0));
         settle();
@@ -159,7 +163,11 @@ mod tests {
         assert_eq!(state.get_feature(), 2);
         activate(&window, "Lost scores");
         assert_eq!(state.get_feature(), 1);
-        assert_eq!(calls.borrow().len(), 2);
+        assert_eq!(
+            calls.borrow().len(),
+            3,
+            "the wide window switches the panel in place"
+        );
     }
 
     #[test]
@@ -1272,7 +1280,16 @@ mod tests {
         state.set_has_results(true);
         settle();
         activate(&window, "Unranked PP");
-        assert!(calls.borrow().is_empty());
+        assert_eq!(
+            *calls.borrow(),
+            ["see-full-results", "all-plays"],
+            "an earlier scan opens it to scan again"
+        );
+        calls.borrow_mut().clear();
+        state.set_extras_counted(true);
+        settle();
+        activate(&window, "Unranked PP");
+        assert!(calls.borrow().is_empty(), "none played");
         state.set_has_extras(true);
         settle();
         activate(&window, "Unranked PP");
@@ -2882,12 +2899,15 @@ mod tests {
         let shown = |label: &str| ElementHandle::find_by_accessible_label(&window, label).count();
         settle();
         assert_eq!((shown("scan again"), shown("none played")), (1, 0));
+        assert_eq!(shown("New"), 1, "an earlier scan shows Unranked PP as new");
         state.set_extras_counted(true);
         settle();
         assert_eq!((shown("scan again"), shown("none played")), (0, 1));
+        assert_eq!(shown("New"), 0);
         state.set_has_extras(true);
         settle();
         assert_eq!((shown("scan again"), shown("none played")), (0, 0));
+        assert_eq!(shown("New"), 0);
     }
 
     #[test]

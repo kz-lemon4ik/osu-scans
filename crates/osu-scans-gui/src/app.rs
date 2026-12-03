@@ -231,6 +231,20 @@ fn changed_chips(
     None
 }
 
+fn new_in(version: &str) -> Option<&'static str> {
+    match version {
+        "7.27.1" => Some("Unranked PP"),
+        _ => None,
+    }
+}
+
+fn update_note(version: &str) -> String {
+    match new_in(version) {
+        Some(feature) => format!("Updated to {version}: {feature} is new, scan again to see it"),
+        None => format!("Updated to {version}: a new scan shows everything it brings"),
+    }
+}
+
 impl Session {
     fn create(window: &MainWindow) -> Rc<Self> {
         let table = Rc::new(RefCell::new(Table::default()));
@@ -674,9 +688,7 @@ impl Session {
         }
         self.change_settings(|settings| settings.version_seen = Some(current.to_owned()));
         if seen.is_some() || known {
-            self.say(&format!(
-                "Updated to {current}: a new scan shows everything it brings"
-            ));
+            self.say(&update_note(current));
             self.log(&format!("Updated to {current}"));
         }
     }
@@ -5213,6 +5225,20 @@ mod tests {
         session.settings.borrow_mut().terms_agreed = None;
         session.report_agreement();
         assert!(seen.recv_timeout(wait).is_err(), "nothing was agreed to");
+    }
+
+    #[test]
+    fn an_update_names_what_is_new_in_it() {
+        assert_eq!(super::new_in("7.27.1"), Some("Unranked PP"));
+        assert_eq!(super::new_in("7.27.0"), None);
+        assert_eq!(
+            super::update_note("7.27.1"),
+            "Updated to 7.27.1: Unranked PP is new, scan again to see it"
+        );
+        assert_eq!(
+            super::update_note("7.27.0"),
+            "Updated to 7.27.0: a new scan shows everything it brings"
+        );
     }
 
     #[test]

@@ -163,8 +163,8 @@ export component Roster inherits HorizontalLayout {
         size: root.size;
         icon: @image-url("../assets/i-heart.svg");
         title: "Unranked PP";
-        ready: State.has-extras;
-        value: State.has-extras ? State.tile-unranked : "";
+        ready: State.has-extras || (State.has-results && !State.extras-counted);
+        value: State.has-extras ? State.tile-unranked : State.has-results && !State.extras-counted ? "New" : "";
         caption: !State.has-results ? "scan first" : (State.has-extras ? "pp if they counted" : State.extras-counted ? "none played" : "scan again");
         selected: root.two-columns && State.feature == 1 && State.tab >= 2;
         clicked => {

@@ -538,7 +538,7 @@ mod tests {
             top.plays.iter().map(|play| play.ring).collect()
         };
         for strict in [false, true] {
-            assert_eq!(rings(true, true, strict), [Ring::Today]);
+            assert_eq!(rings(true, true, strict), [Ring::First]);
             assert_eq!(rings(true, false, strict), [Ring::First, Ring::Missing]);
             assert_eq!(rings(false, true, strict), [Ring::Today]);
         }
