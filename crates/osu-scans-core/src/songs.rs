@@ -17,7 +17,6 @@ pub struct LocalBeatmap {
     pub metadata: BeatmapMetadata,
 }
 
-#[derive(Default)]
 pub(crate) struct SongsIndex {
     pub(crate) beatmaps: HashMap<String, LocalBeatmap>,
     pub(crate) files: usize,
@@ -27,10 +26,11 @@ pub(crate) struct SongsIndex {
 pub(crate) fn index_songs(
     osu_dir: &Path,
     songs_dir: &Path,
+    lazer: LazerMaps,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<SongsIndex, ScanError> {
     let mut paths = Vec::new();
-    let mut unreadable = 0;
+    let mut unreadable = lazer.unreadable;
     for entry in WalkDir::new(songs_dir) {
         match entry {
             Ok(entry) => {
@@ -49,32 +49,50 @@ pub(crate) fn index_songs(
             Err(_) => unreadable += 1,
         }
     }
-    Ok(index_paths(paths, unreadable, Some(osu_dir), progress))
+    Ok(index_paths(
+        paths,
+        lazer.paths,
+        unreadable,
+        Some(osu_dir),
+        progress,
+    ))
+}
+
+#[derive(Default)]
+pub(crate) struct LazerMaps {
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) unreadable: usize,
 }
 
 pub(crate) fn index_paths(
-    paths: Vec<PathBuf>,
+    stable: Vec<PathBuf>,
+    lazer: Vec<PathBuf>,
     mut unreadable: usize,
     base: Option<&Path>,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> SongsIndex {
-    let files = paths.len();
+    let files = stable.len() + lazer.len();
     let ticker = Ticker::new(files, progress);
+    let paths: Vec<(bool, PathBuf)> = stable
+        .into_iter()
+        .map(|path| (false, path))
+        .chain(lazer.into_iter().map(|path| (true, path)))
+        .collect();
     let mut hashed: Vec<_> = paths
         .into_par_iter()
-        .filter_map(|path| {
+        .filter_map(|(in_lazer, path)| {
             let hashed = fs::read(&path).ok().map(|data| {
                 let md5 = hex(Md5::digest(&data).as_slice());
                 (md5, BeatmapMetadata::parse(&data))
             });
             ticker.tick();
-            hashed.map(|(md5, metadata)| (path, md5, metadata))
+            hashed.map(|(md5, metadata)| (in_lazer, path, md5, metadata))
         })
         .collect();
     unreadable += files - hashed.len();
-    hashed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    hashed.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let mut beatmaps = HashMap::with_capacity(hashed.len());
-    for (path, md5, metadata) in hashed {
+    for (_, path, md5, metadata) in hashed {
         let path = match base.and_then(|base| path.strip_prefix(base).ok()) {
             Some(inside) => inside.to_path_buf(),
             None => path,

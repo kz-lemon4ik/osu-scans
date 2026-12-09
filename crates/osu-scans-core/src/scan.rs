@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::LocalBeatmap;
 use crate::lazer_store;
 use crate::score_id;
-use crate::songs::{SongsIndex, index_paths, index_songs};
+use crate::songs::{LazerMaps, index_paths, index_songs};
 use crate::ticker::Ticker;
 
 const STANDARD_MODE: u8 = 0;
@@ -125,18 +125,20 @@ pub fn scan_folders(
     let listed = started.elapsed();
     let started = Instant::now();
     let report_songs = |done, total| progress(Stage::Songs, done, total);
-    let mut songs = match folders.osu {
-        Some((osu_dir, songs_dir)) => index_songs(osu_dir, songs_dir, &report_songs)?,
-        None => SongsIndex::default(),
+    let lazer_maps = lazer_files.map_or_else(LazerMaps::default, |found| LazerMaps {
+        paths: found.beatmaps,
+        unreadable: found.unreadable,
+    });
+    let songs = match folders.osu {
+        Some((osu_dir, songs_dir)) => index_songs(osu_dir, songs_dir, lazer_maps, &report_songs)?,
+        None => index_paths(
+            Vec::new(),
+            lazer_maps.paths,
+            lazer_maps.unreadable,
+            None,
+            &report_songs,
+        ),
     };
-    if let Some(found) = lazer_files {
-        let lazer = index_paths(found.beatmaps, found.unreadable, None, &report_songs);
-        songs.files += lazer.files;
-        songs.unreadable += lazer.unreadable;
-        for (md5, beatmap) in lazer.beatmaps {
-            songs.beatmaps.entry(md5).or_insert(beatmap);
-        }
-    }
     let songs_took = started.elapsed();
     let started = Instant::now();
     let report_replays = |done, total| progress(Stage::Replays, done, total);
@@ -229,12 +231,12 @@ pub fn scan_folders(
         }
     }
     report.beatmaps = songs.beatmaps;
-    report.replays.sort_by(|a, b| {
+    report.replays.sort_unstable_by(|a, b| {
         (a.header.timestamp_ticks, &a.file_name).cmp(&(b.header.timestamp_ticks, &b.file_name))
     });
     report
         .unreadable_replays
-        .sort_by(|a, b| a.file_name.cmp(&b.file_name));
+        .sort_unstable_by(|a, b| a.file_name.cmp(&b.file_name));
     report.timings = ScanTimings {
         songs: songs_took,
         replays: listed + started.elapsed(),

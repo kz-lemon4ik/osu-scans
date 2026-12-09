@@ -490,6 +490,32 @@ fn a_lazer_folder_adds_its_plays_and_maps_and_skips_what_stable_already_has() {
 }
 
 #[test]
+fn a_map_in_both_folders_is_read_from_songs() {
+    let osu = osu_folder();
+    let stable_copy = fs::read(osu.path().join("Data/r/a.osr")).unwrap();
+    let lazer = lazer_folder(&stable_copy);
+    stored(lazer.path(), &hash('9'), BEATMAP_X);
+    let songs = osu.path().join("Songs");
+    let folders = Folders {
+        osu: Some((osu.path(), &songs)),
+        lazer: Some(lazer.path()),
+        player_id: None,
+    };
+    let report = scan_folders(folders, &["Lemon".into()], &|_, _, _| {}).unwrap();
+    assert_eq!(report.beatmap_files, 2 + 2);
+    let first = format!("lazer/{}", hash('1'));
+    let lazer_play = report
+        .replays
+        .iter()
+        .find(|r| r.file_name == first)
+        .unwrap();
+    assert_eq!(
+        lazer_play.beatmap.as_ref().map(|b| b.path.as_path()),
+        Some(Path::new(BEATMAP_X_PATH))
+    );
+}
+
+#[test]
 fn a_lazer_folder_alone_is_enough() {
     let lazer = lazer_folder(&replay(0, "Lemon", BEATMAP_X_MD5, 0, TICKS + 2));
     let folders = Folders {

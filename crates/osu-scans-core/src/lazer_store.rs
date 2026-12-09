@@ -10,6 +10,7 @@ use crate::ScanError;
 pub const PREFIX: &str = "lazer/";
 const FILES: &str = "files";
 const SNIFFED: usize = 40;
+const PARALLEL_FROM: usize = 256;
 const BEATMAP: &[u8] = b"osu file format v";
 const BOM: &[u8] = b"\xef\xbb\xbf";
 const OLDEST_REPLAY: i32 = 20_000_000;
@@ -70,13 +71,15 @@ pub(crate) fn list(dir: &Path) -> Result<LazerFiles, ScanError> {
             Err(_) => unreadable += 1,
         }
     }
-    let sorted: Vec<(PathBuf, Option<Kind>)> = paths
-        .into_par_iter()
-        .map(|path| {
-            let kind = sniff(&path);
-            (path, kind)
-        })
-        .collect();
+    let sniffed = |path: PathBuf| {
+        let kind = sniff(&path);
+        (path, kind)
+    };
+    let sorted: Vec<(PathBuf, Option<Kind>)> = if paths.len() < PARALLEL_FROM {
+        paths.into_iter().map(sniffed).collect()
+    } else {
+        paths.into_par_iter().map(sniffed).collect()
+    };
     let mut found = LazerFiles {
         unreadable,
         ..LazerFiles::default()
