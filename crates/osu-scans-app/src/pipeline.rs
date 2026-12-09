@@ -571,7 +571,9 @@ pub fn lost(scan: &Scan, found: &[LostScore<'_>], catalog: &MapCatalog) -> Lost 
         before_cutoff: scan
             .replays
             .iter()
-            .filter(|replay| replay.header.unix_time() < find_lost::SCORE_V1_END)
+            .filter(|replay| {
+                replay.header.unix_time() < find_lost::SCORE_V1_END && !replay.header.is_lazer()
+            })
             .count(),
     }
 }

@@ -801,12 +801,12 @@ mod tests {
         scan.before_cutoff = Some(0);
         assert_eq!(
             lost_empty_text(&scan),
-            "No replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
         );
         scan.before_cutoff = Some(812);
         assert_eq!(
             lost_empty_text(&scan),
-            "No lost plays among your 812 replays from before 9 October 2024"
+            "No lost plays among your 812 osu!stable replays from before 9 October 2024"
         );
     }
 

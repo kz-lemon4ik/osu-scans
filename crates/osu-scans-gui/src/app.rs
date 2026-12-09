@@ -5838,7 +5838,7 @@ mod tests {
         assert_eq!(state.get_empty_title(), "No lost plays");
         assert_eq!(
             state.get_empty_text(),
-            "No lost plays among your 812 replays from before 9 October 2024"
+            "No lost plays among your 812 osu!stable replays from before 9 October 2024"
         );
         scan.before_cutoff = None;
         session.show_scan(0, None, &scan);

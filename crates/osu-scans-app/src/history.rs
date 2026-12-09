@@ -115,10 +115,10 @@ pub fn zero_reason(
     let shown = if include_all { lost_total } else { lost_ranked };
     if lost_total == 0 {
         return Some(match before_cutoff? {
-            0 => "No replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            0 => "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
                 .to_owned(),
-            1 => "No lost plays among your 1 replay from before 9 October 2024".to_owned(),
-            count => format!("No lost plays among your {count} replays from before 9 October 2024"),
+            1 => "No lost plays among your 1 osu!stable replay from before 9 October 2024".to_owned(),
+            count => format!("No lost plays among your {count} osu!stable replays from before 9 October 2024"),
         });
     }
     if shown == 0 {
@@ -475,7 +475,9 @@ mod tests {
     fn a_scan_without_old_replays_says_so() {
         assert_eq!(
             empty(Some(0), 0, Some(0)).zero_reason().as_deref(),
-            Some("No replays from before 9 October 2024, when osu! stopped deleting beaten scores")
+            Some(
+                "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            )
         );
     }
 
@@ -483,11 +485,11 @@ mod tests {
     fn a_scan_with_old_replays_but_no_losses_counts_them() {
         assert_eq!(
             empty(Some(1), 0, Some(0)).zero_reason().as_deref(),
-            Some("No lost plays among your 1 replay from before 9 October 2024")
+            Some("No lost plays among your 1 osu!stable replay from before 9 October 2024")
         );
         assert_eq!(
             empty(Some(812), 0, Some(0)).zero_reason().as_deref(),
-            Some("No lost plays among your 812 replays from before 9 October 2024")
+            Some("No lost plays among your 812 osu!stable replays from before 9 October 2024")
         );
     }
 
