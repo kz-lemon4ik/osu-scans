@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -10,8 +10,9 @@ use rayon::prelude::*;
 use thiserror::Error;
 
 use crate::LocalBeatmap;
+use crate::lazer_store;
 use crate::score_id;
-use crate::songs::index_songs;
+use crate::songs::{SongsIndex, index_paths, index_songs};
 use crate::ticker::Ticker;
 
 const STANDARD_MODE: u8 = 0;
@@ -25,6 +26,7 @@ pub struct Scan {
     pub unranked_mods: usize,
     pub failed: usize,
     pub other_server: usize,
+    pub duplicates: usize,
     pub beatmap_files: usize,
     pub unreadable_beatmaps: usize,
     pub replays: Vec<ScannedReplay>,
@@ -74,6 +76,12 @@ pub enum Stage {
     Replays,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Folders<'a> {
+    pub osu: Option<(&'a Path, &'a Path)>,
+    pub lazer: Option<&'a Path>,
+}
+
 pub fn scan(osu_dir: &Path, songs_dir: &Path, players: &[String]) -> Result<Scan, ScanError> {
     scan_with(osu_dir, songs_dir, players, &|_, _, _| {})
 }
@@ -84,29 +92,74 @@ pub fn scan_with(
     players: &[String],
     progress: &(dyn Fn(Stage, usize, usize) + Sync),
 ) -> Result<Scan, ScanError> {
+    let folders = Folders {
+        osu: Some((osu_dir, songs_dir)),
+        lazer: None,
+    };
+    scan_folders(folders, players, progress)
+}
+
+pub fn scan_folders(
+    folders: Folders<'_>,
+    players: &[String],
+    progress: &(dyn Fn(Stage, usize, usize) + Sync),
+) -> Result<Scan, ScanError> {
     let started = Instant::now();
-    let replay_paths = list_replays(&osu_dir.join("Data").join("r"))?;
+    let mut replay_paths: Vec<(String, PathBuf)> = Vec::new();
+    if let Some((osu_dir, _)) = folders.osu {
+        replay_paths.extend(
+            list_replays(&osu_dir.join("Data").join("r"))?
+                .into_iter()
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    (name, path)
+                }),
+        );
+    }
+    let stable_replays = replay_paths.len();
+    let lazer_files = folders.lazer.map(lazer_store::list).transpose()?;
+    if let Some(found) = &lazer_files {
+        replay_paths.extend(
+            found
+                .replays
+                .iter()
+                .map(|path| (lazer_store::replay_name(path), path.clone())),
+        );
+    }
     let listed = started.elapsed();
     let started = Instant::now();
-    let songs = index_songs(osu_dir, songs_dir, &|done, total| {
-        progress(Stage::Songs, done, total)
-    })?;
+    let report_songs = |done, total| progress(Stage::Songs, done, total);
+    let mut songs = match folders.osu {
+        Some((osu_dir, songs_dir)) => index_songs(osu_dir, songs_dir, &report_songs)?,
+        None => SongsIndex::default(),
+    };
+    if let Some(found) = lazer_files {
+        let lazer = index_paths(found.beatmaps, found.unreadable, None, &report_songs);
+        songs.files += lazer.files;
+        songs.unreadable += lazer.unreadable;
+        for (md5, beatmap) in lazer.beatmaps {
+            songs.beatmaps.entry(md5).or_insert(beatmap);
+        }
+    }
     let songs_took = started.elapsed();
     let started = Instant::now();
     let report_replays = |done, total| progress(Stage::Replays, done, total);
     let replay_ticker = Ticker::new(replay_paths.len(), &report_replays);
     let parsed: Vec<_> = replay_paths
         .into_par_iter()
-        .map(|path| {
-            let file_name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+        .map(|(file_name, path)| {
             let header = read_header(&path);
             replay_ticker.tick();
             (file_name, header)
         })
+        .collect();
+    let stable_plays: HashSet<PlayKey> = parsed[..stable_replays]
+        .iter()
+        .filter_map(|(_, header)| header.as_ref().ok().map(|(header, _)| key_of(header)))
         .collect();
 
     let wanted: Vec<String> = players
@@ -121,22 +174,28 @@ pub fn scan_with(
         unranked_mods: 0,
         failed: 0,
         other_server: 0,
+        duplicates: 0,
         beatmap_files: songs.files,
         unreadable_beatmaps: songs.unreadable,
         replays: Vec::new(),
         beatmaps: HashMap::new(),
         timings: ScanTimings::default(),
     };
-    for (file_name, header) in parsed {
+    for (index, (file_name, header)) in parsed.into_iter().enumerate() {
         match header {
             Err(error) => report
                 .unreadable_replays
                 .push(UnreadableReplay { file_name, error }),
+            Ok((header, _))
+                if index >= stable_replays && stable_plays.contains(&key_of(&header)) =>
+            {
+                report.duplicates += 1
+            }
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
             Ok((header, _)) if !wanted.contains(&header.player_name.trim().to_lowercase()) => {
                 report.other_player += 1
             }
-            Ok((header, _)) if !header.mods.is_ranked_in_standard() => report.unranked_mods += 1,
+            Ok((header, _)) if !ranked(&header) => report.unranked_mods += 1,
             Ok((header, outcome))
                 if score_id::from_another_server(outcome.online_id, header.unix_time()) =>
             {
@@ -147,7 +206,7 @@ pub fn scan_with(
                 let beatmap = songs.beatmaps.get(&header.beatmap_md5).cloned();
                 report.replays.push(ScannedReplay {
                     file_name,
-                    score_page: score_id::page(outcome.online_id, header.unix_time()),
+                    score_page: page_of(&header, outcome),
                     header,
                     beatmap,
                     pp: None,
@@ -167,6 +226,29 @@ pub fn scan_with(
         replays: listed + started.elapsed(),
     };
     Ok(report)
+}
+
+type PlayKey = (String, i64, u32, String);
+
+fn key_of(header: &ReplayHeader) -> PlayKey {
+    (
+        header.beatmap_md5.clone(),
+        header.timestamp_ticks,
+        header.score,
+        header.player_name.trim().to_lowercase(),
+    )
+}
+
+fn ranked(header: &ReplayHeader) -> bool {
+    header.mods.is_ranked_in_standard() && header.lazer.as_ref().is_none_or(|info| info.is_ranked())
+}
+
+fn page_of(header: &ReplayHeader, outcome: Outcome) -> Option<String> {
+    match &header.lazer {
+        Some(info) if info.online_id > 0 => Some(info.online_id.to_string()),
+        Some(_) => None,
+        None => score_id::page(outcome.online_id, header.unix_time()),
+    }
 }
 
 fn list_replays(dir: &Path) -> Result<Vec<PathBuf>, ScanError> {
@@ -191,5 +273,8 @@ fn read_header(path: &Path) -> Result<(ReplayHeader, Outcome), ReplayReadError> 
 const NO_FAIL: u32 = 1;
 
 fn failed(header: &ReplayHeader, outcome: Outcome) -> bool {
-    outcome.life_ran_out && outcome.online_id == 0 && header.mods.bits() & NO_FAIL == 0
+    match &header.lazer {
+        Some(info) => info.failed(),
+        None => outcome.life_ran_out && outcome.online_id == 0 && header.mods.bits() & NO_FAIL == 0,
+    }
 }

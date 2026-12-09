@@ -3,8 +3,9 @@ use std::path::Path;
 
 use osu_formats::{Mods, ReplayHeader};
 use rayon::prelude::*;
+use rosu_mods::{GameModIntermode, GameModsIntermode};
 use rosu_pp::any::DifficultyAttributes;
-use rosu_pp::{Beatmap, Difficulty, Performance};
+use rosu_pp::{Beatmap, Difficulty, GameMods, Performance};
 
 use crate::ScannedReplay;
 use crate::ticker::Ticker;
@@ -41,7 +42,8 @@ pub fn fill_with(
                 indices.iter().for_each(|_| ticker.tick());
                 return None;
             };
-            let mut by_mods: HashMap<u32, DifficultyAttributes> = HashMap::new();
+            let mut by_mods: HashMap<(u32, bool, bool, bool), DifficultyAttributes> =
+                HashMap::new();
             Some(
                 indices
                     .into_iter()
@@ -52,8 +54,8 @@ pub fn fill_with(
                             return None;
                         }
                         let attrs = by_mods
-                            .entry(header.mods.bits())
-                            .or_insert_with(|| difficulty(&map, header.mods));
+                            .entry(difficulty_key(header))
+                            .or_insert_with(|| difficulty(&map, header));
                         Some((index, scored(Performance::new(attrs.clone()), header)))
                     })
                     .collect(),
@@ -105,25 +107,55 @@ pub fn performance(map: &Beatmap, header: &ReplayHeader) -> f64 {
     scored(Performance::new(map), header)
 }
 
-fn difficulty(map: &Beatmap, mods: Mods) -> DifficultyAttributes {
+fn difficulty_key(header: &ReplayHeader) -> (u32, bool, bool, bool) {
+    let lazer = header.lazer.as_ref();
+    (
+        header.mods.bits(),
+        lazer.is_some(),
+        lazer.is_some_and(|info| info.has("TC")),
+        lazer.is_some_and(|info| info.has("BL")),
+    )
+}
+
+pub fn game_mods(header: &ReplayHeader) -> GameMods {
+    let mut mods = GameModsIntermode::from_bits(header.mods.bits());
+    if let Some(info) = &header.lazer {
+        for (acronym, kind) in [
+            ("TC", GameModIntermode::Traceable),
+            ("BL", GameModIntermode::Blinds),
+        ] {
+            if info.has(acronym) {
+                mods.insert(kind);
+            }
+        }
+    }
+    GameMods::from(mods)
+}
+
+fn difficulty(map: &Beatmap, header: &ReplayHeader) -> DifficultyAttributes {
     Difficulty::new()
-        .mods(mods.bits())
-        .lazer(false)
+        .mods(game_mods(header))
+        .lazer(header.lazer.is_some())
         .calculate(map)
 }
 
 fn scored(performance: Performance<'_>, header: &ReplayHeader) -> f64 {
-    performance
-        .mods(header.mods.bits())
-        .lazer(false)
+    let performance = performance
+        .mods(game_mods(header))
+        .lazer(header.lazer.is_some())
         .n300(u32::from(header.count_300))
         .n100(u32::from(header.count_100))
         .n50(u32::from(header.count_50))
         .misses(u32::from(header.count_miss))
-        .combo(u32::from(header.max_combo))
-        .legacy_total_score(header.score)
-        .calculate()
-        .pp()
+        .combo(u32::from(header.max_combo));
+    match &header.lazer {
+        Some(info) => performance
+            .large_tick_hits(info.large_tick_hits)
+            .slider_end_hits(info.slider_tail_hits),
+        None => performance.legacy_total_score(header.score),
+    }
+    .calculate()
+    .pp()
 }
 
 #[cfg(test)]
@@ -158,6 +190,7 @@ mod tests {
             perfect: false,
             mods: Mods::from_bits(mods),
             timestamp_ticks: 0,
+            lazer: None,
         }
     }
 

@@ -201,6 +201,7 @@ mod tests {
             perfect: false,
             mods: Mods::from_bits(72),
             timestamp_ticks,
+            lazer: None,
         }
     }
 
@@ -227,6 +228,7 @@ mod tests {
             unranked_mods: 2,
             failed: 3,
             other_server: 5,
+            duplicates: 0,
             beatmap_files: 7,
             unreadable_beatmaps: 1,
             timings: Default::default(),

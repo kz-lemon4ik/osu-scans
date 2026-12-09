@@ -184,6 +184,7 @@ mod tests {
                 perfect: false,
                 mods: Mods::from_bits(0),
                 timestamp_ticks: 0,
+                lazer: None,
             },
             beatmap: Some(LocalBeatmap {
                 path: PathBuf::from("Songs").join(md5),

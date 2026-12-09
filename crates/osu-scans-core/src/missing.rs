@@ -250,6 +250,7 @@ mod tests {
                 perfect: false,
                 mods: Mods::from_bits(0),
                 timestamp_ticks: 0,
+                lazer: None,
             },
             beatmap: None,
             pp: None,

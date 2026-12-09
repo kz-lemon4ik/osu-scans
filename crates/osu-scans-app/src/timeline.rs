@@ -360,6 +360,7 @@ fn profile_replays(replays: &[ScannedReplay], profile: Profile<'_>) -> Vec<Scann
                     perfect: false,
                     mods: stable_mods(&row.mods)?,
                     timestamp_ticks: ReplayHeader::ticks_at(row.unix_time),
+                    lazer: None,
                 },
                 beatmap: Some(beatmap.clone()),
                 pp: Some(row.pp),
@@ -821,6 +822,7 @@ pub(crate) mod tests {
                 perfect: false,
                 mods: Mods::from_bits(0),
                 timestamp_ticks: unix_time * 10_000_000 + 621_355_968_000_000_000,
+                lazer: None,
             },
             beatmap: Some(LocalBeatmap {
                 path: PathBuf::from("Songs").join(md5),

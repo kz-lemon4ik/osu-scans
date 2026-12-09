@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use losu_pp::{BONUS_CHANGE, Map, Score, System, UNRANKED_MODS, VERSION, rated, total_pp};
+use losu_pp::{BONUS_CHANGE, Lazer, Map, Score, System, UNRANKED_MODS, VERSION, rated, total_pp};
 use osu_formats::ReplayHeader;
 use osu_scans_core::timeline::{Rater, Rating};
 
@@ -32,7 +32,13 @@ impl Rater for Losu {
             n100: u32::from(header.count_100),
             n50: u32::from(header.count_50),
             misses: u32::from(header.count_miss),
-            legacy_total_score: (header.score > 0).then_some(header.score),
+            legacy_total_score: (header.score > 0 && !header.is_lazer()).then_some(header.score),
+            lazer: header.lazer.as_ref().map(|info| Lazer {
+                large_tick_hits: info.large_tick_hits,
+                slider_end_hits: info.slider_tail_hits,
+                traceable: info.has("TC"),
+                blinds: info.has("BL"),
+            }),
         };
         let ranked = score.mods & UNRANKED_MODS == 0;
         let found: Vec<_> = System::ALL
@@ -122,6 +128,7 @@ mod tests {
             perfect: false,
             mods: Mods::from_bits(0),
             timestamp_ticks: 0,
+            lazer: None,
         }
     }
 
@@ -134,6 +141,7 @@ mod tests {
             n50: 0,
             misses: 0,
             legacy_total_score,
+            lazer: None,
         };
         System::ALL
             .iter()

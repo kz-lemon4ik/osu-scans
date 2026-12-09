@@ -5,6 +5,7 @@ use lzma_rs::lzma_decompress_with_options;
 use thiserror::Error;
 
 use crate::Mods;
+use crate::lazer::LazerScore;
 use crate::reader::{ReadError, Reader};
 
 const TICKS_AT_UNIX_EPOCH: i64 = 621_355_968_000_000_000;
@@ -14,6 +15,9 @@ const INT_ID_VERSION: i32 = 20_121_008;
 const TARGET_PRACTICE: u32 = 1 << 23;
 const OSU_MODE: u8 = 0;
 const MAX_FRAMES_TEXT: usize = 16 * 1024 * 1024;
+const LAZER_VERSION: i32 = 30_000_000;
+const LAZER_INFO_VERSION: i32 = 30_000_001;
+const MAX_LAZER_INFO: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplayHeader {
@@ -33,6 +37,7 @@ pub struct ReplayHeader {
     pub perfect: bool,
     pub mods: Mods,
     pub timestamp_ticks: i64,
+    pub lazer: Option<LazerScore>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -55,6 +60,8 @@ pub enum ReplayError {
     LifeBar,
     #[error("replay frames are not a whole LZMA stream of cursor frames")]
     Frames,
+    #[error("the lazer part of the replay is missing or broken")]
+    LazerInfo,
 }
 
 impl From<ReadError> for ReplayError {
@@ -80,8 +87,11 @@ impl ReplayHeader {
 
     pub fn parse_with_outcome(data: &[u8]) -> Result<(Self, Outcome), ReplayError> {
         let mut r = Reader::new(data, false);
-        let (header, life) = Self::read_with_life(&mut r)?;
+        let (mut header, life) = Self::read_with_life(&mut r)?;
         let online_id = online_id(&mut r, header.version).unwrap_or(0);
+        if header.version >= LAZER_INFO_VERSION {
+            header.lazer = Some(lazer_info(&mut r)?);
+        }
         Ok((
             header,
             Outcome {
@@ -107,6 +117,9 @@ impl ReplayHeader {
         }
         if header.mods.bits() & TARGET_PRACTICE != 0 {
             r.take(8)?;
+        }
+        if header.version >= LAZER_INFO_VERSION {
+            lazer_info(&mut r)?;
         }
         match r.left() {
             0 => {}
@@ -166,6 +179,7 @@ impl ReplayHeader {
                 perfect,
                 mods,
                 timestamp_ticks,
+                lazer: None,
             },
             life,
         ))
@@ -175,6 +189,10 @@ impl ReplayHeader {
         unix_time
             .saturating_mul(TICKS_PER_SECOND)
             .saturating_add(TICKS_AT_UNIX_EPOCH)
+    }
+
+    pub const fn is_lazer(&self) -> bool {
+        self.version >= LAZER_VERSION
     }
 
     pub fn unix_time(&self) -> i64 {
@@ -236,14 +254,17 @@ impl Scan<'_> {
     }
 }
 
-struct Capped(Vec<u8>);
+struct Capped {
+    data: Vec<u8>,
+    limit: usize,
+}
 
 impl Write for Capped {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if self.0.len() + data.len() > MAX_FRAMES_TEXT {
+        if self.data.len() + data.len() > self.limit {
             return Err(io::ErrorKind::OutOfMemory.into());
         }
-        self.0.extend_from_slice(data);
+        self.data.extend_from_slice(data);
         Ok(data.len())
     }
 
@@ -253,29 +274,43 @@ impl Write for Capped {
 }
 
 fn frames_text(stream: &[u8]) -> Option<Vec<u8>> {
+    unpacked(stream, MAX_FRAMES_TEXT)
+}
+
+fn lazer_info(r: &mut Reader) -> Result<LazerScore, ReplayError> {
+    let length = usize::try_from(r.i32()?).map_err(|_| ReplayError::LazerInfo)?;
+    let stream = r.take(length).map_err(|_| ReplayError::LazerInfo)?;
+    let text = unpacked(stream, MAX_LAZER_INFO).ok_or(ReplayError::LazerInfo)?;
+    LazerScore::from_json(&text).ok_or(ReplayError::LazerInfo)
+}
+
+fn unpacked(stream: &[u8], limit: usize) -> Option<Vec<u8>> {
     let declared = u64::from_le_bytes(stream.get(5..13)?.try_into().ok()?);
     if *stream.get(13)? != 0 {
         return None;
     }
-    whole_stream(stream, UnpackedSize::ReadFromHeader).or_else(|| {
+    whole_stream(stream, UnpackedSize::ReadFromHeader, limit).or_else(|| {
         if declared == u64::MAX {
             return None;
         }
-        whole_stream(stream, UnpackedSize::ReadHeaderButUseProvided(None))
+        whole_stream(stream, UnpackedSize::ReadHeaderButUseProvided(None), limit)
             .filter(|text| u64::try_from(text.len()).is_ok_and(|length| length == declared))
     })
 }
 
-fn whole_stream(stream: &[u8], unpacked_size: UnpackedSize) -> Option<Vec<u8>> {
+fn whole_stream(stream: &[u8], unpacked_size: UnpackedSize, limit: usize) -> Option<Vec<u8>> {
     let mut input = io::Cursor::new(stream);
-    let mut output = Capped(Vec::new());
+    let mut output = Capped {
+        data: Vec::new(),
+        limit,
+    };
     let options = Options {
         unpacked_size,
-        memlimit: Some(MAX_FRAMES_TEXT),
+        memlimit: Some(limit),
         allow_incomplete: false,
     };
     lzma_decompress_with_options(&mut input, &mut output, &options).ok()?;
-    (usize::try_from(input.position()).ok()? == stream.len()).then_some(output.0)
+    (usize::try_from(input.position()).ok()? == stream.len()).then_some(output.data)
 }
 
 fn cursor_frames(text: &[u8]) -> bool {
@@ -653,6 +688,95 @@ mod tests {
         );
     }
 
+    const LAZER_INFO: &[u8] = include_bytes!("../testdata/lazer-info.lzma");
+
+    fn lazer(info: &[u8]) -> Whole {
+        let mut tail = i32::try_from(info.len()).unwrap().to_le_bytes().to_vec();
+        tail.extend(info);
+        Whole {
+            version: 30_000_019,
+            mods: 72,
+            online: (-1i64).to_le_bytes().to_vec(),
+            tail,
+            ..Whole::default()
+        }
+    }
+
+    #[test]
+    fn a_lazer_replay_brings_its_mods_counts_and_score_id() {
+        let bytes = lazer(LAZER_INFO).bytes();
+        let (header, outcome) = ReplayHeader::parse_with_outcome(&bytes).unwrap();
+        assert!(header.is_lazer());
+        assert_eq!(outcome.online_id, -1);
+        let info = header.lazer.unwrap();
+        assert_eq!(info.online_id, 4_100_000_001);
+        assert_eq!(info.user_id, Some(1_234_567));
+        assert_eq!(info.acronyms(), "HDDTTC");
+        assert_eq!(
+            (
+                info.slider_tail_hits,
+                info.large_tick_hits,
+                info.small_tick_hits
+            ),
+            (90, 41, 0)
+        );
+        assert!(info.is_ranked());
+        assert_eq!(ReplayHeader::check(&bytes).unwrap().lazer, None);
+    }
+
+    #[test]
+    fn a_stable_replay_has_no_lazer_part() {
+        let (header, _) = ReplayHeader::parse_with_outcome(&Whole::default().bytes()).unwrap();
+        assert!(!header.is_lazer());
+        assert_eq!(header.lazer, None);
+        let first_lazer = Whole {
+            version: 30_000_000,
+            ..Whole::default()
+        };
+        let (header, _) = ReplayHeader::parse_with_outcome(&first_lazer.bytes()).unwrap();
+        assert!(header.is_lazer());
+        assert_eq!(header.lazer, None);
+        assert!(ReplayHeader::check(&first_lazer.bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_lazer_replay_without_its_lazer_part_is_refused() {
+        let cut = Whole {
+            tail: Vec::new(),
+            ..lazer(LAZER_INFO)
+        };
+        assert!(ReplayHeader::parse_with_outcome(&cut.bytes()).is_err());
+        assert!(ReplayHeader::check(&cut.bytes()).is_err());
+        let mut short = lazer(LAZER_INFO).bytes();
+        short.truncate(short.len() - 10);
+        assert_eq!(
+            ReplayHeader::parse_with_outcome(&short).unwrap_err(),
+            ReplayError::LazerInfo
+        );
+        for info in [&b"not lzma"[..], FRAMES, HTML] {
+            assert_eq!(
+                ReplayHeader::check(&lazer(info).bytes()).unwrap_err(),
+                ReplayError::LazerInfo
+            );
+        }
+    }
+
+    #[test]
+    fn a_broken_lazer_part_is_refused_without_panicking() {
+        for at in 0..LAZER_INFO.len() {
+            let mut info = LAZER_INFO.to_vec();
+            info[at] ^= 0x5a;
+            let _ = ReplayHeader::check(&lazer(&info).bytes());
+            let _ = ReplayHeader::parse_with_outcome(&lazer(&info).bytes());
+        }
+        let mut after = lazer(LAZER_INFO).bytes();
+        after.push(0);
+        assert_eq!(
+            ReplayHeader::check(&after),
+            Err(ReplayError::TrailingBytes(1))
+        );
+    }
+
     #[test]
     fn a_whole_replay_is_checked_field_by_field() {
         let header = ReplayHeader::check(&Whole::default().bytes()).unwrap();
@@ -790,6 +914,7 @@ mod tests {
                 perfect: true,
                 mods: Mods::from_bits(10),
                 timestamp_ticks: TICKS_2024_10_28_11_17_00,
+                lazer: None,
             }
         );
     }

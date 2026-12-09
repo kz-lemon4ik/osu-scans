@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use common::{Replay, TICKS, write};
-use osu_scans_core::{Scan, Stage, scan, scan_with};
+use osu_scans_core::{Folders, Scan, Stage, scan, scan_folders, scan_with};
 use tempfile::TempDir;
 
 const RELAX: u32 = 128;
@@ -361,4 +361,149 @@ fn scan_reports_progress_for_songs_and_replays() {
         let last = of_stage.last().unwrap();
         assert_eq!(last.1, last.2, "{stage:?}");
     }
+}
+
+fn lazer(replay: &Replay<'_>, info: &str) -> Vec<u8> {
+    let mut out = replay.bytes_with("", Some(-1));
+    out[1..5].copy_from_slice(&30_000_019i32.to_le_bytes());
+    let mut packed = Vec::new();
+    lzma_rs::lzma_compress(&mut info.as_bytes(), &mut packed).unwrap();
+    out.extend(i32::try_from(packed.len()).unwrap().to_le_bytes());
+    out.extend(packed);
+    out
+}
+
+fn stored(root: &Path, hash: &str, data: &[u8]) {
+    write(
+        root,
+        &format!("files/{}/{}/{hash}", &hash[..1], &hash[..2]),
+        data,
+    );
+}
+
+const BEATMAP_Z: &[u8] = b"osu file format v14\r\n\r\n[Metadata]\r\nTitle:F\r\nArtist:E\r\nCreator:m\r\nVersion:z\r\nBeatmapID:33\r\nBeatmapSetID:3\r\n";
+
+fn hash(lead: char) -> String {
+    format!("{lead}{}", "0".repeat(63))
+}
+
+fn lazer_play(beatmap_md5: &str, ticks: i64) -> Replay<'_> {
+    Replay {
+        mode: 0,
+        player: "Lemon",
+        beatmap_md5,
+        counts: [300, 20, 1, 2],
+        max_combo: 500,
+        mods: 8,
+        ticks,
+    }
+}
+
+fn lazer_folder(stable_copy: &[u8]) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "client.realm", b"realm");
+    let z_md5 = "acad6076151a301b516c32f674c7a0db";
+    stored(
+        root,
+        &hash('1'),
+        &lazer(
+            &lazer_play(BEATMAP_X_MD5, TICKS + 10),
+            r#"{"online_id":500,"mods":[{"acronym":"HD"}],"rank":"A","user_id":7,"statistics":{"slider_tail_hit":9,"large_tick_hit":4}}"#,
+        ),
+    );
+    stored(
+        root,
+        &hash('2'),
+        &lazer(
+            &lazer_play(BEATMAP_X_MD5, TICKS + 11),
+            r#"{"online_id":501,"mods":[{"acronym":"HD"},{"acronym":"RX"}],"rank":"A"}"#,
+        ),
+    );
+    stored(
+        root,
+        &hash('3'),
+        &lazer(
+            &lazer_play(BEATMAP_X_MD5, TICKS + 12),
+            r#"{"online_id":-1,"mods":[],"rank":"F"}"#,
+        ),
+    );
+    stored(
+        root,
+        &hash('4'),
+        &lazer(
+            &lazer_play(BEATMAP_X_MD5, TICKS + 13),
+            r#"{"online_id":-1,"mods":[{"acronym":"DT","settings":{"speed_change":1.3}}],"rank":"S"}"#,
+        ),
+    );
+    stored(root, &hash('5'), stable_copy);
+    stored(root, &hash('6'), BEATMAP_Z);
+    stored(root, &hash('7'), b"ID3 audio of the map");
+    stored(
+        root,
+        &hash('8'),
+        &lazer(
+            &lazer_play(z_md5, TICKS + 14),
+            r#"{"online_id":-1,"mods":[],"rank":"B"}"#,
+        ),
+    );
+    dir
+}
+
+#[test]
+fn a_lazer_folder_adds_its_plays_and_maps_and_skips_what_stable_already_has() {
+    let osu = osu_folder();
+    let stable_copy = fs::read(osu.path().join("Data/r/a.osr")).unwrap();
+    let lazer = lazer_folder(&stable_copy);
+    let songs = osu.path().join("Songs");
+    let folders = Folders {
+        osu: Some((osu.path(), &songs)),
+        lazer: Some(lazer.path()),
+    };
+    let report = scan_folders(folders, &["Lemon".into()], &|_, _, _| {}).unwrap();
+    let files: Vec<_> = report
+        .replays
+        .iter()
+        .map(|r| r.file_name.as_str())
+        .collect();
+    let first = format!("lazer/{}", hash('1'));
+    let on_z = format!("lazer/{}", hash('8'));
+    assert_eq!(files, ["b.osr", "a.osr", first.as_str(), on_z.as_str()]);
+    assert_eq!(report.duplicates, 1);
+    assert_eq!(report.unranked_mods, 3);
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.replay_files, 6 + 6);
+    assert_eq!(report.beatmap_files, 2 + 1);
+    let lazer_play = &report.replays[2];
+    assert_eq!(lazer_play.score_page.as_deref(), Some("500"));
+    let info = lazer_play.header.lazer.as_ref().unwrap();
+    assert_eq!((info.slider_tail_hits, info.large_tick_hits), (9, 4));
+    assert_eq!(
+        lazer_play.beatmap.as_ref().map(|b| b.path.as_path()),
+        Some(Path::new(BEATMAP_X_PATH))
+    );
+    let on_lazer_map = report.replays[3].beatmap.as_ref().unwrap();
+    assert!(on_lazer_map.path.is_absolute());
+    assert!(on_lazer_map.path.starts_with(lazer.path()));
+    assert_eq!(on_lazer_map.metadata.title, "F");
+}
+
+#[test]
+fn a_lazer_folder_alone_is_enough() {
+    let lazer = lazer_folder(&replay(0, "Lemon", BEATMAP_X_MD5, 0, TICKS + 2));
+    let folders = Folders {
+        osu: None,
+        lazer: Some(lazer.path()),
+    };
+    let report = scan_folders(folders, &["lemon".into()], &|_, _, _| {}).unwrap();
+    assert_eq!(report.duplicates, 0);
+    assert_eq!(report.replays.len(), 3);
+    assert_eq!(report.beatmap_files, 1);
+    assert!(
+        report
+            .replays
+            .iter()
+            .all(|r| r.file_name.starts_with("lazer/"))
+    );
+    assert!(report.replays[0].header.lazer.is_none());
 }

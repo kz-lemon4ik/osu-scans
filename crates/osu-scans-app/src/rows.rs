@@ -535,6 +535,7 @@ mod tests {
                 perfect: false,
                 mods: Mods::from_bits(8 | 64),
                 timestamp_ticks: unix_time * 10_000_000 + 621_355_968_000_000_000,
+                lazer: None,
             },
             beatmap: Some(LocalBeatmap {
                 path: PathBuf::from("Songs/1 A - B/x.osu"),

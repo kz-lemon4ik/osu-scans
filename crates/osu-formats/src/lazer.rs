@@ -1,0 +1,207 @@
+use serde_json::{Map, Value};
+
+const ALWAYS_RANKED: [&str; 9] = ["MU", "AL", "AC", "PF", "NS", "SD", "BL", "TC", "SG"];
+const RANKED_AS_DEFAULT: [&str; 9] = ["NC", "DC", "EZ", "NF", "FL", "HR", "SO", "HD", "TD"];
+const RANKED_AT_DEFAULT_SPEED: [&str; 2] = ["DT", "HT"];
+const SPEED: &str = "speed_change";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LazerScore {
+    pub online_id: i64,
+    pub user_id: Option<u32>,
+    pub rank: String,
+    pub mods: Vec<LazerMod>,
+    pub slider_tail_hits: u32,
+    pub large_tick_hits: u32,
+    pub small_tick_hits: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LazerMod {
+    pub acronym: String,
+    pub settings: Vec<String>,
+}
+
+impl LazerScore {
+    pub(crate) fn from_json(text: &[u8]) -> Option<Self> {
+        let Value::Object(info) = serde_json::from_slice(text).ok()? else {
+            return None;
+        };
+        let statistics = info.get("statistics").and_then(Value::as_object);
+        let count = |name| {
+            statistics
+                .and_then(|counts| counts.get(name))
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(0)
+        };
+        let mods = match info.get("mods") {
+            None => Vec::new(),
+            Some(Value::Array(mods)) => mods
+                .iter()
+                .map(LazerMod::from_json)
+                .collect::<Option<_>>()?,
+            Some(_) => return None,
+        };
+        Some(Self {
+            online_id: info.get("online_id").and_then(Value::as_i64).unwrap_or(-1),
+            user_id: info
+                .get("user_id")
+                .and_then(Value::as_u64)
+                .and_then(|id| u32::try_from(id).ok()),
+            rank: info
+                .get("rank")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            mods,
+            slider_tail_hits: count("slider_tail_hit"),
+            large_tick_hits: count("large_tick_hit"),
+            small_tick_hits: count("small_tick_hit"),
+        })
+    }
+
+    pub fn is_ranked(&self) -> bool {
+        self.mods.iter().all(LazerMod::is_ranked)
+    }
+
+    pub fn failed(&self) -> bool {
+        self.rank == "F"
+    }
+
+    pub fn has(&self, acronym: &str) -> bool {
+        self.mods.iter().any(|one| one.acronym == acronym)
+    }
+
+    pub fn acronyms(&self) -> String {
+        self.mods.iter().map(|one| one.acronym.as_str()).collect()
+    }
+}
+
+impl LazerMod {
+    fn from_json(value: &Value) -> Option<Self> {
+        let acronym = value.get("acronym")?.as_str()?;
+        if acronym.is_empty()
+            || acronym.len() > 4
+            || !acronym.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        let settings = match value.get("settings") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Object(settings)) => names(settings),
+            Some(_) => return None,
+        };
+        Some(Self {
+            acronym: acronym.to_ascii_uppercase(),
+            settings,
+        })
+    }
+
+    fn is_ranked(&self) -> bool {
+        let acronym = self.acronym.as_str();
+        ALWAYS_RANKED.contains(&acronym)
+            || (RANKED_AS_DEFAULT.contains(&acronym) && self.settings.is_empty())
+            || (RANKED_AT_DEFAULT_SPEED.contains(&acronym)
+                && !self.settings.iter().any(|name| name == SPEED))
+    }
+}
+
+fn names(settings: &Map<String, Value>) -> Vec<String> {
+    let mut names: Vec<String> = settings.keys().cloned().collect();
+    names.sort();
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LazerScore;
+
+    fn score(mods: &str) -> LazerScore {
+        LazerScore::from_json(format!(r#"{{"mods":{mods}}}"#).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn statistics_ids_and_rank_are_read() {
+        let info = LazerScore::from_json(
+            br#"{"online_id":4100000002,"user_id":1234568,"rank":"S","mods":[{"acronym":"HD"}],
+                "statistics":{"great":10,"slider_tail_hit":7,"large_tick_hit":3,"small_tick_hit":2,"miss":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(info.online_id, 4_100_000_002);
+        assert_eq!(info.user_id, Some(1_234_568));
+        assert_eq!(info.rank, "S");
+        assert_eq!(info.acronyms(), "HD");
+        assert_eq!(
+            (
+                info.slider_tail_hits,
+                info.large_tick_hits,
+                info.small_tick_hits
+            ),
+            (7, 3, 2)
+        );
+    }
+
+    #[test]
+    fn missing_fields_take_their_empty_values() {
+        let info = LazerScore::from_json(b"{}").unwrap();
+        assert_eq!(info.online_id, -1);
+        assert_eq!(info.user_id, None);
+        assert!(info.mods.is_empty());
+        assert!(info.is_ranked());
+        assert!(!info.failed());
+    }
+
+    #[test]
+    fn mods_at_their_default_settings_are_ranked() {
+        for mods in [
+            r#"[{"acronym":"HD"},{"acronym":"HR"},{"acronym":"NC"}]"#,
+            r#"[{"acronym":"DT","settings":{"adjust_pitch":true}}]"#,
+            r#"[{"acronym":"TC"},{"acronym":"AC","settings":{"minimum_accuracy":0.95}}]"#,
+            r#"[{"acronym":"EZ"},{"acronym":"HT"},{"acronym":"NF"},{"acronym":"SO"},{"acronym":"TD"}]"#,
+            r#"[{"acronym":"SD"},{"acronym":"PF"},{"acronym":"FL"},{"acronym":"MU"},{"acronym":"SG"}]"#,
+        ] {
+            assert!(score(mods).is_ranked(), "{mods}");
+        }
+    }
+
+    #[test]
+    fn changed_settings_and_lazer_only_mods_are_unranked() {
+        for mods in [
+            r#"[{"acronym":"DT","settings":{"speed_change":1.3}}]"#,
+            r#"[{"acronym":"HT","settings":{"speed_change":0.6}}]"#,
+            r#"[{"acronym":"HD","settings":{"only_fade_approach_circles":true}}]"#,
+            r#"[{"acronym":"NC","settings":{"speed_change":1.2}}]"#,
+            r#"[{"acronym":"CL"}]"#,
+            r#"[{"acronym":"RX"}]"#,
+            r#"[{"acronym":"DA","settings":{"approach_rate":10}}]"#,
+            r#"[{"acronym":"HD"},{"acronym":"WU"}]"#,
+        ] {
+            assert!(!score(mods).is_ranked(), "{mods}");
+        }
+    }
+
+    #[test]
+    fn a_failed_play_has_the_rank_f() {
+        assert!(LazerScore::from_json(br#"{"rank":"F"}"#).unwrap().failed());
+    }
+
+    #[test]
+    fn malformed_info_is_refused() {
+        for text in [
+            &b"[]"[..],
+            b"not json",
+            br#"{"mods":{"acronym":"HD"}}"#,
+            br#"{"mods":[{"settings":{}}]}"#,
+            br#"{"mods":[{"acronym":"HD","settings":[1]}]}"#,
+            br#"{"mods":[{"acronym":"<script>"}]}"#,
+        ] {
+            assert_eq!(
+                LazerScore::from_json(text),
+                None,
+                "{}",
+                String::from_utf8_lossy(text)
+            );
+        }
+    }
+}

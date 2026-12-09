@@ -221,6 +221,7 @@ mod tests {
                 perfect: false,
                 mods: Mods::from_bits(mods),
                 timestamp_ticks: unix_time * 10_000_000 + 621_355_968_000_000_000,
+                lazer: None,
             },
             beatmap: Some(LocalBeatmap {
                 path: PathBuf::from("Songs").join(md5),

@@ -7,6 +7,7 @@ description = "Every osu!standard pp system since ppv2, behind one call"
 repository = "https://github.com/kz-lemon4ik/osu-scans"
 
 [dependencies]
+rosu-mods = "0.4.1"
 rosu-pp = "4.0.1"
 rosu-pp-live = { package = "rosu-pp", git = "https://github.com/kz-lemon4ik/rosu-pp", rev = "ada8d28e52eb807f29aa21154f76b1ed6ce9af9d" }
 rosu-pp-older = { git = "https://github.com/kz-lemon4ik/rosu-pp-older", rev = "641b7b42b7a1f0fc2895107d54462a5b7255e60a" }

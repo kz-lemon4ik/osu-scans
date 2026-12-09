@@ -17,6 +17,7 @@ pub struct LocalBeatmap {
     pub metadata: BeatmapMetadata,
 }
 
+#[derive(Default)]
 pub(crate) struct SongsIndex {
     pub(crate) beatmaps: HashMap<String, LocalBeatmap>,
     pub(crate) files: usize,
@@ -48,6 +49,15 @@ pub(crate) fn index_songs(
             Err(_) => unreadable += 1,
         }
     }
+    Ok(index_paths(paths, unreadable, Some(osu_dir), progress))
+}
+
+pub(crate) fn index_paths(
+    paths: Vec<PathBuf>,
+    mut unreadable: usize,
+    base: Option<&Path>,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> SongsIndex {
     let files = paths.len();
     let ticker = Ticker::new(files, progress);
     let mut hashed: Vec<_> = paths
@@ -65,19 +75,19 @@ pub(crate) fn index_songs(
     hashed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut beatmaps = HashMap::with_capacity(hashed.len());
     for (path, md5, metadata) in hashed {
-        let path = path
-            .strip_prefix(osu_dir)
-            .map(Path::to_path_buf)
-            .unwrap_or(path);
+        let path = match base.and_then(|base| path.strip_prefix(base).ok()) {
+            Some(inside) => inside.to_path_buf(),
+            None => path,
+        };
         beatmaps
             .entry(md5)
             .or_insert(LocalBeatmap { path, metadata });
     }
-    Ok(SongsIndex {
+    SongsIndex {
         beatmaps,
         files,
         unreadable,
-    })
+    }
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

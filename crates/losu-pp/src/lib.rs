@@ -1,6 +1,7 @@
 use std::io;
 use std::path::Path;
 
+use rosu_mods::{GameModIntermode, GameModsIntermode};
 use rosu_pp::model::hit_object::{HitObject, HitObjectKind};
 use rosu_pp_older::{
     osu_2014_july, osu_2014_may, osu_2015_april, osu_2015_february, osu_2018, osu_2019,
@@ -119,6 +120,30 @@ pub struct Score {
     pub n50: u32,
     pub misses: u32,
     pub legacy_total_score: Option<u32>,
+    pub lazer: Option<Lazer>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lazer {
+    pub large_tick_hits: u32,
+    pub slider_end_hits: u32,
+    pub traceable: bool,
+    pub blinds: bool,
+}
+
+impl Score {
+    fn lazer_mods(&self) -> GameModsIntermode {
+        let mut mods = GameModsIntermode::from_bits(self.mods);
+        if let Some(lazer) = self.lazer {
+            if lazer.traceable {
+                mods.insert(GameModIntermode::Traceable);
+            }
+            if lazer.blinds {
+                mods.insert(GameModIntermode::Blinds);
+            }
+        }
+        mods
+    }
 }
 
 pub struct Map {
@@ -268,25 +293,46 @@ fn rate(system: System, map: &Map, score: &Score) -> (f64, f64, Option<u32>) {
         System::July2021 => both!(older!(osu_2021_july, older, score).calculate()),
         System::November2021 => both!(older!(osu_2021_november, older, score).calculate()),
         System::September2022 => both!(older!(osu_2022, older, score).calculate()),
-        System::October2024 => both!(older!(osu_2024, older, score).lazer(false).calculate()),
-        System::March2025 => older!(osu_2025, older, score)
-            .lazer(false)
-            .calculate()
-            .map_or_else(
+        System::October2024 => {
+            let mut calculator = older!(osu_2024, older, score).lazer(score.lazer.is_some());
+            if let Some(lazer) = score.lazer {
+                calculator = calculator
+                    .large_tick_hits(lazer.large_tick_hits)
+                    .small_tick_hits(lazer.slider_end_hits);
+            }
+            both!(calculator.calculate())
+        }
+        System::March2025 => {
+            let mut calculator = older!(osu_2025, older, score)
+                .mods(score.lazer_mods())
+                .lazer(score.lazer.is_some());
+            if let Some(lazer) = score.lazer {
+                calculator = calculator
+                    .large_tick_hits(lazer.large_tick_hits)
+                    .slider_end_hits(lazer.slider_end_hits);
+            }
+            calculator.calculate().map_or_else(
                 |_| (0.0, stars(system, map, score.mods), None),
                 |attributes| (attributes.pp, attributes.difficulty.stars, None),
-            ),
+            )
+        }
         System::October2025 => {
             let mut calculator = rosu_pp::Performance::new(older)
-                .mods(score.mods)
-                .lazer(false)
+                .mods(score.lazer_mods())
+                .lazer(score.lazer.is_some())
                 .combo(score.max_combo)
                 .n300(score.n300)
                 .n100(score.n100)
                 .n50(score.n50)
                 .misses(score.misses);
-            if let Some(total) = score.legacy_total_score {
-                calculator = calculator.legacy_total_score(total);
+            match (score.lazer, score.legacy_total_score) {
+                (Some(lazer), _) => {
+                    calculator = calculator
+                        .large_tick_hits(lazer.large_tick_hits)
+                        .slider_end_hits(lazer.slider_end_hits);
+                }
+                (None, Some(total)) => calculator = calculator.legacy_total_score(total),
+                (None, None) => {}
             }
             let attributes = calculator.calculate();
             (
@@ -297,15 +343,21 @@ fn rate(system: System, map: &Map, score: &Score) -> (f64, f64, Option<u32>) {
         }
         System::July2026 => {
             let mut calculator = rosu_pp_live::Performance::new(&map.live)
-                .mods(score.mods)
-                .lazer(false)
+                .mods(score.lazer_mods())
+                .lazer(score.lazer.is_some())
                 .combo(score.max_combo)
                 .n300(score.n300)
                 .n100(score.n100)
                 .n50(score.n50)
                 .misses(score.misses);
-            if let Some(total) = score.legacy_total_score {
-                calculator = calculator.legacy_total_score(total);
+            match (score.lazer, score.legacy_total_score) {
+                (Some(lazer), _) => {
+                    calculator = calculator
+                        .large_tick_hits(lazer.large_tick_hits)
+                        .slider_end_hits(lazer.slider_end_hits);
+                }
+                (None, Some(total)) => calculator = calculator.legacy_total_score(total),
+                (None, None) => {}
             }
             let attributes = calculator.calculate();
             (

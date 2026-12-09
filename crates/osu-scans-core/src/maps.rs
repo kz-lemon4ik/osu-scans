@@ -705,6 +705,7 @@ mod tests {
                 perfect: false,
                 mods: Mods::from_bits(mods),
                 timestamp_ticks: 0,
+                lazer: None,
             },
             beatmap: Some(LocalBeatmap {
                 path: PathBuf::from(md5),

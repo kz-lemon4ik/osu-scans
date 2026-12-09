@@ -2861,6 +2861,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "losu-pp"
 version = "0.1.0"
 dependencies = [
+ "rosu-mods",
  "rosu-pp 4.0.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "rosu-pp 4.0.1 (git+https://github.com/kz-lemon4ik/rosu-pp?rev=ada8d28e52eb807f29aa21154f76b1ed6ce9af9d)",
  "rosu-pp-older",
@@ -3574,6 +3575,7 @@ version = "7.27.1"
 dependencies = [
  "lzma-rs",
  "rosu-mods",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -3619,9 +3621,11 @@ dependencies = [
 name = "osu-scans-core"
 version = "7.27.1"
 dependencies = [
+ "lzma-rs",
  "md-5",
  "osu-formats",
  "rayon",
+ "rosu-mods",
  "rosu-pp 4.0.1 (git+https://github.com/kz-lemon4ik/rosu-pp?rev=ada8d28e52eb807f29aa21154f76b1ed6ce9af9d)",
  "serde",
  "serde_json",

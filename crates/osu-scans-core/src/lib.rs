@@ -1,5 +1,6 @@
 pub mod files;
 pub mod grade;
+pub mod lazer_store;
 pub mod lost;
 pub mod map_table;
 pub mod maps;
@@ -14,7 +15,7 @@ pub mod timeline;
 pub mod unranked_pp;
 
 pub use scan::{
-    ReplayReadError, Scan, ScanError, ScanTimings, ScannedReplay, Stage, UnreadableReplay, scan,
-    scan_with,
+    Folders, ReplayReadError, Scan, ScanError, ScanTimings, ScannedReplay, Stage, UnreadableReplay,
+    scan, scan_folders, scan_with,
 };
 pub use songs::LocalBeatmap;

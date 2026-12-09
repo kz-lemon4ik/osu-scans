@@ -62,6 +62,7 @@ fn the_may_2018_system_matches_live_pp_from_may_2018() {
             n50: parts[4].parse().unwrap(),
             misses: parts[5].parse().unwrap(),
             legacy_total_score: None,
+            lazer: None,
         };
         let live: f64 = parts[7].parse().unwrap();
         let pp = performance(System::May2018, map, &score);
