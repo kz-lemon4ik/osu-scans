@@ -300,3 +300,62 @@ fn the_first_start_moves_the_earlier_folders_with_everything_in_them() {
         assert!(!folder.join("lost-scores").exists(), "{kind}");
     }
 }
+
+#[test]
+fn a_lazer_folder_given_by_a_relative_path_still_finds_its_maps() {
+    let home = tempfile::tempdir().unwrap();
+    let map = include_bytes!("../../osu-scans-core/tests/fixtures/sample.osu");
+    let md5 = "0b577cbe9bc774600d20cfa17c0aa94c";
+    let mut replay = vec![0];
+    replay.extend(20_190_906i32.to_le_bytes());
+    for text in [md5, "Lemon", "fedcba9876543210fedcba9876543210"] {
+        replay.extend([0x0b, u8::try_from(text.len()).unwrap()]);
+        replay.extend(text.as_bytes());
+    }
+    for count in [10u16, 0, 0, 0, 0, 0] {
+        replay.extend(count.to_le_bytes());
+    }
+    replay.extend(1_000u32.to_le_bytes());
+    replay.extend(10u16.to_le_bytes());
+    replay.push(1);
+    replay.extend(0u32.to_le_bytes());
+    replay.push(0);
+    replay.extend(638_657_110_200_000_000i64.to_le_bytes());
+    replay.extend(0i32.to_le_bytes());
+    replay.extend(0i64.to_le_bytes());
+    let lazer = home.path().join("lazer");
+    for (hash, data) in [("a".repeat(64), &replay[..]), ("b".repeat(64), &map[..])] {
+        let folder = lazer.join("files").join(&hash[..1]).join(&hash[..2]);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(&hash), data).unwrap();
+    }
+    fs::write(lazer.join("client.realm"), b"realm").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_osu-scans"))
+        .args([
+            "scan",
+            "--offline",
+            "--lazer-dir",
+            "lazer",
+            "--player",
+            "Lemon",
+            "--output",
+            "out.json",
+        ])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("USER", "osu-scans-test")
+        .env_remove("APPDATA")
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("OSU_SCANS_SERVER", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let dump: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.path().join("out.json")).unwrap()).unwrap();
+    assert_eq!(dump["stats"]["selected_with_beatmap"], 1);
+    assert_eq!(dump["stats"]["pp_failed_beatmaps"], 0);
+    let path = dump["replays"][0]["beatmap"]["path"].as_str().unwrap();
+    assert!(Path::new(path).is_absolute(), "{path}");
+}

@@ -115,7 +115,10 @@ pub fn scan_folders(
                 .map(|path| (false, path)),
         );
     }
-    let lazer_files = folders.lazer.map(lazer_store::list).transpose()?;
+    let lazer_dir = folders
+        .lazer
+        .map(|dir| std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()));
+    let lazer_files = lazer_dir.as_deref().map(lazer_store::list).transpose()?;
     if let Some(found) = &lazer_files {
         replay_paths.extend(found.replays.iter().map(|path| (true, path.clone())));
     }
