@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -106,29 +107,17 @@ pub fn scan_folders(
     progress: &(dyn Fn(Stage, usize, usize) + Sync),
 ) -> Result<Scan, ScanError> {
     let started = Instant::now();
-    let mut replay_paths: Vec<(String, PathBuf)> = Vec::new();
+    let mut replay_paths: Vec<(bool, PathBuf)> = Vec::new();
     if let Some((osu_dir, _)) = folders.osu {
         replay_paths.extend(
             list_replays(&osu_dir.join("Data").join("r"))?
                 .into_iter()
-                .map(|path| {
-                    let name = path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    (name, path)
-                }),
+                .map(|path| (false, path)),
         );
     }
     let lazer_files = folders.lazer.map(lazer_store::list).transpose()?;
     if let Some(found) = &lazer_files {
-        replay_paths.extend(
-            found
-                .replays
-                .iter()
-                .map(|path| (lazer_store::replay_name(path), path.clone())),
-        );
+        replay_paths.extend(found.replays.iter().map(|path| (true, path.clone())));
     }
     let listed = started.elapsed();
     let started = Instant::now();
@@ -148,16 +137,25 @@ pub fn scan_folders(
     let songs_took = started.elapsed();
     let started = Instant::now();
     let report_replays = |done, total| progress(Stage::Replays, done, total);
-    let replay_ticker = Ticker::new(replay_paths.len(), &report_replays);
+    let replay_paths_len = replay_paths.len();
+    let replay_ticker = Ticker::new(replay_paths_len, &report_replays);
     let parsed: Vec<_> = replay_paths
         .into_par_iter()
-        .map(|(file_name, path)| {
+        .map(|(in_lazer, path)| {
+            let file_name = if in_lazer {
+                lazer_store::replay_name(&path)
+            } else {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            };
             let header = read_header(&path);
             replay_ticker.tick();
             (file_name, header)
         })
         .collect();
-    let mut seen_plays: HashSet<PlayKey> = HashSet::new();
+    let mut seen_plays: HashSet<u64> = HashSet::with_capacity(replay_paths_len);
 
     let wanted: Vec<String> = players
         .iter()
@@ -224,18 +222,19 @@ pub fn scan_folders(
     Ok(report)
 }
 
-type PlayKey = (String, i64, u32, String, u8, u32, u16);
-
-fn key_of(header: &ReplayHeader) -> PlayKey {
+fn key_of(header: &ReplayHeader) -> u64 {
+    let mut hasher = DefaultHasher::new();
     (
-        header.beatmap_md5.clone(),
+        &header.beatmap_md5,
         header.timestamp_ticks,
         header.score,
-        header.player_name.trim().to_lowercase(),
+        &header.player_name,
         header.mode,
         header.mods.bits(),
         header.max_combo,
     )
+        .hash(&mut hasher);
+    hasher.finish()
 }
 
 fn same_account(header: &ReplayHeader, player_id: Option<u32>) -> bool {
@@ -267,7 +266,7 @@ fn list_replays(dir: &Path) -> Result<Vec<PathBuf>, ScanError> {
             paths.push(path);
         }
     }
-    paths.sort();
+    paths.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
     Ok(paths)
 }
 
