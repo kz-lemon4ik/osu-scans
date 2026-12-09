@@ -146,7 +146,7 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
         };
     }
     proceed!();
-    let read = read(
+    let mut read = read(
         &job.source,
         Some(&mut *api),
         API_HINT,
@@ -164,10 +164,11 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
     proceed!();
     let player = read
         .player
+        .take()
         .ok_or_else(|| anyhow!("the osu! API did not return the player"))?;
     let mut catalog = load_catalog(
         job.source.maps.as_deref(),
-        &read.scan,
+        &read,
         Some(&mut *api),
         API_HINT,
         pipeline::unix_now(),

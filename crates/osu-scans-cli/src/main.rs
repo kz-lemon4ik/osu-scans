@@ -426,7 +426,7 @@ fn show_lost(
     )?;
     let mut catalog = pipeline::load_catalog(
         view.maps.as_deref(),
-        &read.scan,
+        &read,
         api.as_deref_mut().map(|api| api as &mut dyn Api),
         hint,
         pipeline::unix_now(),
@@ -499,7 +499,7 @@ fn show_potential(
     let mut api = api.with_context(|| format!("the potential top needs the osu! API: {hint}"))?;
     let mut from = pipeline_source(source, maps);
     from.map_table = table_for(source, events);
-    let read = pipeline::read(
+    let mut read = pipeline::read(
         &from,
         Some(api.as_mut() as &mut dyn Api),
         hint,
@@ -508,10 +508,11 @@ fn show_potential(
     )?;
     let player = read
         .player
+        .take()
         .context("the potential top needs the player's profile from the osu! API")?;
     let mut catalog = pipeline::load_catalog(
         maps,
-        &read.scan,
+        &read,
         Some(api.as_mut() as &mut dyn Api),
         hint,
         pipeline::unix_now(),
@@ -615,7 +616,7 @@ fn submit(
     let mut api = api.with_context(|| format!("sending a scan needs the osu! API: {hint}"))?;
     let mut from = pipeline_source(source, None);
     from.map_table = table_for(source, events);
-    let read = pipeline::read(
+    let mut read = pipeline::read(
         &from,
         Some(api.as_mut() as &mut dyn Api),
         hint,
@@ -624,10 +625,11 @@ fn submit(
     )?;
     let player = read
         .player
+        .take()
         .context("sending a scan needs the player's profile from the osu! API")?;
     let mut catalog = pipeline::load_catalog(
         None,
-        &read.scan,
+        &read,
         Some(api.as_mut() as &mut dyn Api),
         hint,
         pipeline::unix_now(),

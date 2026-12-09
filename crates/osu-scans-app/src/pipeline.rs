@@ -444,7 +444,7 @@ fn add_missing_maps(
 
 pub fn load_catalog(
     maps: Option<&Path>,
-    scan: &Scan,
+    read: &Read,
     api: Option<&mut dyn Api>,
     api_hint: &str,
     now: i64,
@@ -454,7 +454,7 @@ pub fn load_catalog(
     let started = Instant::now();
     let catalog_path = catalog_file(maps);
     let mut catalog = open_catalog(catalog_path.as_deref())?;
-    let wanted = maps::wanted(&scan.replays, &catalog);
+    let wanted = maps::wanted(&read.scan.replays, &catalog, &read.local);
     if !wanted.is_empty() {
         match api {
             Some(api) => {

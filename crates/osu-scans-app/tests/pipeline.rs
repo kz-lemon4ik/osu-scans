@@ -345,18 +345,17 @@ fn load_catalog_reports_progress_for_each_request() {
     let mut fake = Fake::default();
     let mut timings = Timings::new();
     let mut events = Vec::new();
-    let scan = read(
+    let played = read(
         &source(dir, Some(maps.clone())),
         None,
         "",
         &mut timings,
         &mut |_| {},
     )
-    .unwrap()
-    .scan;
+    .unwrap();
     let catalog = load_catalog(
         Some(&maps),
-        &scan,
+        &played,
         Some(&mut fake),
         "",
         NOW,
@@ -397,18 +396,17 @@ fn load_catalog_through_the_server_names_it() {
     };
     let mut timings = Timings::new();
     let mut events = Vec::new();
-    let scan = read(
+    let played = read(
         &source(osu.path(), Some(maps.clone())),
         None,
         "",
         &mut timings,
         &mut |_| {},
     )
-    .unwrap()
-    .scan;
+    .unwrap();
     load_catalog(
         Some(&maps),
-        &scan,
+        &played,
         Some(&mut fake),
         "",
         NOW,
@@ -430,19 +428,18 @@ fn load_catalog_without_the_api_says_how_to_get_statuses() {
     let work = tempfile::tempdir().unwrap();
     let maps = work.path().join("maps.json");
     let mut timings = Timings::new();
-    let scan = read(
+    let played = read(
         &source(dir, Some(maps.clone())),
         None,
         "",
         &mut timings,
         &mut |_| {},
     )
-    .unwrap()
-    .scan;
+    .unwrap();
     let mut events = Vec::new();
     let catalog = load_catalog(
         Some(&maps),
-        &scan,
+        &played,
         None,
         "run without --offline",
         NOW,
@@ -478,7 +475,7 @@ fn potential_merges_the_fake_online_top() {
     .unwrap();
     let catalog = load_catalog(
         Some(&maps),
-        &read.scan,
+        &read,
         Some(&mut fake),
         "",
         NOW,
@@ -864,18 +861,17 @@ fn refresh_is_a_separate_step() {
     stale.save(&maps).unwrap();
     let mut fake = Fake::default();
     let mut timings = Timings::new();
-    let scan = read(
+    let played = read(
         &source(dir, Some(maps.clone())),
         None,
         "",
         &mut timings,
         &mut |_| {},
     )
-    .unwrap()
-    .scan;
+    .unwrap();
     let mut catalog = load_catalog(
         Some(&maps),
-        &scan,
+        &played,
         Some(&mut fake),
         "",
         NOW,

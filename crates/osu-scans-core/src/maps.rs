@@ -271,7 +271,7 @@ pub struct FillReport {
     pub not_found: usize,
 }
 
-pub fn wanted(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<Wanted> {
+pub fn wanted(replays: &[ScannedReplay], catalog: &MapCatalog, local: &MapCatalog) -> Vec<Wanted> {
     let mut groups: HashMap<(&str, u32), usize> = HashMap::new();
     let mut hints: HashMap<&str, Option<u32>> = HashMap::new();
     for replay in replays.iter().filter(|replay| replay.pp.is_some()) {
@@ -288,17 +288,19 @@ pub fn wanted(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<Wanted> {
             *slot = hint;
         }
     }
-    let maps: HashSet<&str> = groups
+    let repeated: HashSet<&str> = groups
         .iter()
         .filter(|(_, plays)| **plays >= 2)
         .map(|((md5, _), _)| *md5)
-        .filter(|md5| catalog.get(md5).is_none())
         .collect();
-    let mut wanted: Vec<Wanted> = maps
+    let mut wanted: Vec<Wanted> = hints
         .into_iter()
-        .map(|md5| Wanted {
+        .filter(|(md5, _)| {
+            catalog.get(md5).is_none() && (repeated.contains(md5) || local.get(md5).is_none())
+        })
+        .map(|(md5, beatmap_id)| Wanted {
             md5: md5.to_owned(),
-            beatmap_id: hints.get(md5).copied().flatten(),
+            beatmap_id,
         })
         .collect();
     wanted.sort_by(|a, b| a.md5.cmp(&b.md5));
@@ -776,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn wanted_lists_unknown_maps_that_can_have_lost_plays() {
+    fn wanted_lists_maps_with_lost_chances_and_maps_osu_db_does_not_know() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("maps.json");
         std::fs::write(
@@ -785,6 +787,13 @@ mod tests {
         )
         .unwrap();
         let catalog = MapCatalog::load(&path).unwrap();
+        let local_path = dir.path().join("local.json");
+        std::fs::write(
+            &local_path,
+            r#"{"version":1,"maps":{"a":{"beatmap_id":11,"status":"ranked","ranked_at":null},"f":{"beatmap_id":66,"status":"loved","ranked_at":null}}}"#,
+        )
+        .unwrap();
+        let local = MapCatalog::load(&local_path).unwrap();
         let replays = [
             replay("a", 0, Some(100.0), Some(11)),
             replay("a", 0, Some(90.0), Some(11)),
@@ -796,13 +805,23 @@ mod tests {
             replay("d", 0, None, None),
             replay("e", 4, Some(100.0), None),
             replay("e", 0, Some(90.0), None),
+            replay("f", 0, Some(100.0), Some(66)),
+            replay("g", 0, None, Some(77)),
         ];
         assert_eq!(
-            wanted(&replays, &catalog),
+            wanted(&replays, &catalog, &local),
             [
                 Wanted {
                     md5: "a".into(),
                     beatmap_id: Some(11)
+                },
+                Wanted {
+                    md5: "b".into(),
+                    beatmap_id: Some(22)
+                },
+                Wanted {
+                    md5: "d".into(),
+                    beatmap_id: None
                 },
                 Wanted {
                     md5: "e".into(),
@@ -811,7 +830,6 @@ mod tests {
             ]
         );
     }
-
     #[test]
     fn fill_matches_batches_by_checksum_and_falls_back_to_lookup() {
         let mut source = FakeSource {
