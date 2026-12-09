@@ -21,7 +21,7 @@ use osu_scans_app::setup::Settings;
 use osu_scans_app::shared::{self, Shared};
 use osu_scans_app::timeline::CoverageKind;
 use osu_scans_app::updates::latest_release;
-use osu_scans_app::{cache, history, keys, replays, setup, submission};
+use osu_scans_app::{cache, detect, history, keys, replays, setup, submission};
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, VecModel, Weak};
 
 use crate::account::{
@@ -46,7 +46,7 @@ use crate::timeline_view::{coverage_note, first_label};
 use crate::update::{self, Outcome};
 use crate::view::{RowsModel, chips, foot, milestone_info, milestone_text, mods_width, score_info};
 use crate::worker::{self, Job, Message, Sink};
-use crate::{APP_ID, LogEntry, MainWindow, Preview, State, choose_folder, show_path};
+use crate::{APP_ID, Chosen, LogEntry, MainWindow, Preview, State, choose_folder, show_path};
 
 const AVATAR_LOGICAL: f32 = 120.0;
 const ROW_HEIGHT: f32 = 64.0;
@@ -437,9 +437,14 @@ impl Session {
         let state = self.window.global::<State>();
         let before = load_settings();
         let known = before.osu_dir.is_some() || before.player.is_some();
-        match setup::resolve_osu_dir(None) {
-            Ok(dir) => state.set_osu_dir(show_path(&dir).into()),
-            Err(_) => self.complain(NEEDS_FOLDER),
+        if let Ok(dir) = setup::resolve_osu_dir(None) {
+            state.set_osu_dir(show_path(&dir).into());
+        }
+        if let Ok(Some(dir)) = setup::resolve_lazer_dir(None) {
+            state.set_lazer_dir(show_path(&dir).into());
+        }
+        if state.get_osu_dir().is_empty() && state.get_lazer_dir().is_empty() {
+            self.complain(NEEDS_FOLDER);
         }
         *self.settings.borrow_mut() = load_settings();
         self.note_update(known);
@@ -592,9 +597,13 @@ impl Session {
     }
 
     fn config_name(&self) -> Option<String> {
-        let dir = self.window.global::<State>().get_osu_dir().to_string();
+        let state = self.window.global::<State>();
+        let dir = state.get_osu_dir().to_string();
         if dir.is_empty() {
-            return None;
+            let lazer = state.get_lazer_dir().to_string();
+            return (!lazer.is_empty())
+                .then(|| detect::lazer_player(Path::new(&lazer)))
+                .flatten();
         }
         setup::player(&setup::read_user_config(Path::new(&dir))).ok()
     }
@@ -2640,7 +2649,7 @@ impl Session {
         let spawned = thread::Builder::new().spawn(move || {
             let picked = std::panic::catch_unwind(|| {
                 rfd::FileDialog::new()
-                    .set_title("Choose the osu! folder")
+                    .set_title("Choose the osu! or osu!lazer folder")
                     .pick_folder()
             });
             dialog.store(false, Ordering::Relaxed);
@@ -2659,9 +2668,17 @@ impl Session {
     fn folder_picked(self: &Rc<Self>, dir: &Path) {
         let state = self.window.global::<State>();
         match choose_folder(dir) {
-            Ok(path) => {
-                self.settings.borrow_mut().osu_dir = Some(PathBuf::from(&path));
-                state.set_osu_dir(path.into());
+            Ok(chosen) => {
+                match chosen {
+                    Chosen::Stable(path) => {
+                        self.settings.borrow_mut().osu_dir = Some(PathBuf::from(&path));
+                        state.set_osu_dir(path.into());
+                    }
+                    Chosen::Lazer(path) => {
+                        self.settings.borrow_mut().lazer_dir = Some(PathBuf::from(&path));
+                        state.set_lazer_dir(path.into());
+                    }
+                }
                 state.set_status("".into());
                 if !state.get_connected() {
                     self.connect_with_keys();
@@ -2751,7 +2768,8 @@ impl Session {
             }
         };
         let osu_dir = state.get_osu_dir().to_string();
-        if let Err(message) = check_folders(&osu_dir) {
+        let lazer_dir = state.get_lazer_dir().to_string();
+        if let Err(message) = check_folders(&osu_dir, &lazer_dir) {
             self.complain(&message);
             return None;
         }
@@ -2763,8 +2781,12 @@ impl Session {
         let settings = self.settings.borrow();
         let job = Job {
             source: Source {
-                osu_dir: Some(PathBuf::from(osu_dir)),
-                lazer: LazerFolder::Auto,
+                osu_dir: (!osu_dir.is_empty()).then(|| PathBuf::from(&osu_dir)),
+                lazer: if lazer_dir.is_empty() {
+                    LazerFolder::Off
+                } else {
+                    LazerFolder::Dir(PathBuf::from(&lazer_dir))
+                },
                 player: Some(state.get_user_name().to_string()),
                 songs_dir: None,
                 check_missing: false,

@@ -51,7 +51,7 @@ export component ProgressBar inherits Rectangle {
 }
 
 export component StatusLine inherits Rectangle {
-    property <bool> idle: State.status == "" && !State.busy && State.connected && State.osu-dir != "" && !State.has-results;
+    property <bool> idle: State.status == "" && !State.busy && State.connected && (State.osu-dir != "" || State.lazer-dir != "") && !State.has-results;
     property <bool> marked: State.status != "" && (State.status-failed || State.status-done);
     property <length> mark-room: root.marked ? 21px : 0px;
     property <length> text-width: min(probe.preferred-width, max(0px, root.width - root.mark-room));

@@ -219,7 +219,7 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { height: 8px; }
                 HoverBox {
-                    height: 44px;
+                    height: State.osu-dir != "" && State.lazer-dir != "" ? 62px : 44px;
                     border-radius: 8px;
                     background: T.field;
                     label: "osu! folder";
@@ -235,32 +235,43 @@ export component MainWindow inherits Window {
                         padding-right: 6px;
                         Rectangle {
                             horizontal-stretch: 1;
-                            if State.osu-dir == "": Text {
+                            if State.osu-dir == "" && State.lazer-dir == "": Text {
                                 width: parent.width;
                                 horizontal-alignment: left;
                                 overflow: elide;
-                                text: "Choose your osu! folder";
+                                text: "Choose your osu! or osu!lazer folder";
                                 color: T.logts;
                                 font-size: T.text-body;
                                 font-italic: true;
                                 vertical-alignment: center;
                             }
-                            Text {
+                            VerticalLayout {
                                 width: parent.width;
-                                horizontal-alignment: left;
-                                text: State.osu-dir;
-                                color: T.ftext;
-                                font-size: T.text-body;
-                                font-italic: true;
-                                vertical-alignment: center;
-                                overflow: elide;
+                                alignment: center;
+                                spacing: 2px;
+                                if State.osu-dir != "": Text {
+                                    horizontal-alignment: left;
+                                    text: State.osu-dir;
+                                    color: T.ftext;
+                                    font-size: T.text-body;
+                                    font-italic: true;
+                                    overflow: elide;
+                                }
+                                if State.lazer-dir != "": Text {
+                                    horizontal-alignment: left;
+                                    text: "osu!lazer: " + State.lazer-dir;
+                                    color: State.osu-dir != "" ? T.logts : T.ftext;
+                                    font-size: T.text-body;
+                                    font-italic: true;
+                                    overflow: elide;
+                                }
                             }
                         }
                         VerticalLayout {
                             alignment: center;
                             GhostIconButton {
                                 icon: @image-url("../assets/i-folder.svg");
-                                tip: "Choose the osu! folder";
+                                tip: "Choose the osu! or osu!lazer folder";
                                 enabled: !State.busy;
                                 clicked => {
                                     State.pick-folder();

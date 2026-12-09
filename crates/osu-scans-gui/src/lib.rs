@@ -22,7 +22,7 @@ pub mod worker;
 use std::path::Path;
 
 use anyhow::Result;
-use osu_scans_app::setup;
+use osu_scans_app::{detect, setup};
 
 slint::include_modules!();
 
@@ -32,8 +32,19 @@ pub fn show_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-pub fn choose_folder(dir: &Path) -> Result<String> {
-    setup::resolve_osu_dir(Some(dir)).map(|chosen| show_path(&chosen))
+#[derive(Debug, PartialEq, Eq)]
+pub enum Chosen {
+    Stable(String),
+    Lazer(String),
+}
+
+pub fn choose_folder(dir: &Path) -> Result<Chosen> {
+    if detect::lazer_dir_of(dir).is_some()
+        && let Some(chosen) = setup::resolve_lazer_dir(Some(dir))?
+    {
+        return Ok(Chosen::Lazer(show_path(&chosen)));
+    }
+    setup::resolve_osu_dir(Some(dir)).map(|chosen| Chosen::Stable(show_path(&chosen)))
 }
 
 #[cfg(test)]

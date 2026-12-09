@@ -9,11 +9,16 @@ use crate::log::stamp;
 
 pub const NEEDS_ACCOUNT: &str = "Log in first, or add your own API keys";
 pub const LOGIN_EXPIRED: &str = "Your login has expired, log in again";
-pub const NEEDS_FOLDER: &str = "Choose your osu! folder above";
+pub const NEEDS_FOLDER: &str = "Choose your osu! or osu!lazer folder above";
 
-pub fn check_folders(osu_dir: &str) -> Result<(), String> {
+pub fn check_folders(osu_dir: &str, lazer_dir: &str) -> Result<(), String> {
+    let lazer = !lazer_dir.is_empty() && detect::lazer_dir_of(Path::new(lazer_dir)).is_some();
     if osu_dir.is_empty() || !detect::is_osu_dir(Path::new(osu_dir)) {
-        return Err(NEEDS_FOLDER.to_owned());
+        return if lazer {
+            Ok(())
+        } else {
+            Err(NEEDS_FOLDER.to_owned())
+        };
     }
     let dir = Path::new(osu_dir);
     let config = setup::read_user_config(dir);
@@ -334,19 +339,32 @@ mod tests {
     #[test]
     fn starting_without_a_valid_folder_shows_a_window_message() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = check_folders("").unwrap_err();
-        assert!(missing.contains("Choose your osu! folder"), "{missing}");
-        let invalid = check_folders(&dir.path().display().to_string()).unwrap_err();
-        assert!(invalid.contains("Choose your osu! folder"), "{invalid}");
+        let missing = check_folders("", "").unwrap_err();
+        assert!(
+            missing.contains("Choose your osu! or osu!lazer folder"),
+            "{missing}"
+        );
+        let invalid = check_folders(&dir.path().display().to_string(), "").unwrap_err();
+        assert!(
+            invalid.contains("Choose your osu! or osu!lazer folder"),
+            "{invalid}"
+        );
+        let lazer = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(lazer.path().join("files")).unwrap();
+        std::fs::write(lazer.path().join("client.realm"), "realm").unwrap();
+        assert_eq!(
+            check_folders("", &lazer.path().display().to_string()),
+            Ok(())
+        );
         std::fs::create_dir_all(dir.path().join("Data").join("r")).unwrap();
-        assert_eq!(check_folders(&dir.path().display().to_string()), Ok(()));
+        assert_eq!(check_folders(&dir.path().display().to_string(), ""), Ok(()));
         let gone = dir.path().join("elsewhere");
         std::fs::write(
             dir.path().join("osu!.Bob.cfg"),
             format!("BeatmapDirectory = {}\r\n", gone.display()),
         )
         .unwrap();
-        let songs = check_folders(&dir.path().display().to_string());
+        let songs = check_folders(&dir.path().display().to_string(), "");
         let songs = songs.unwrap_err();
         assert!(songs.contains("Songs folder"), "{songs}");
         for text in [&missing, &invalid, &songs] {
