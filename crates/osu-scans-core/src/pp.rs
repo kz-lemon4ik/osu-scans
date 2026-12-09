@@ -118,15 +118,16 @@ fn difficulty_key(header: &ReplayHeader) -> (u32, bool, bool, bool) {
 }
 
 pub fn game_mods(header: &ReplayHeader) -> GameMods {
+    let Some(info) = &header.lazer else {
+        return GameMods::from(header.mods.bits());
+    };
     let mut mods = GameModsIntermode::from_bits(header.mods.bits());
-    if let Some(info) = &header.lazer {
-        for (acronym, kind) in [
-            ("TC", GameModIntermode::Traceable),
-            ("BL", GameModIntermode::Blinds),
-        ] {
-            if info.has(acronym) {
-                mods.insert(kind);
-            }
+    for (acronym, kind) in [
+        ("TC", GameModIntermode::Traceable),
+        ("BL", GameModIntermode::Blinds),
+    ] {
+        if info.has(acronym) {
+            mods.insert(kind);
         }
     }
     GameMods::from(mods)

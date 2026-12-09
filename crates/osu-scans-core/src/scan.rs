@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -156,7 +156,8 @@ pub fn scan_folders(
             (file_name, header, key, in_lazer)
         })
         .collect();
-    let mut kept: HashMap<u64, usize> = HashMap::with_capacity(replay_paths_len);
+    let mut kept: HashMap<u64, usize, BuildHasherDefault<PlayKeyHasher>> =
+        HashMap::with_capacity_and_hasher(replay_paths_len, BuildHasherDefault::default());
     for (index, (file_name, _, key, in_lazer)) in parsed.iter().enumerate() {
         let Some(key) = key else {
             continue;
@@ -236,6 +237,25 @@ pub fn scan_folders(
         replays: listed + started.elapsed(),
     };
     Ok(report)
+}
+
+#[derive(Default)]
+struct PlayKeyHasher(u64);
+
+impl Hasher for PlayKeyHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 fn key_of(header: &ReplayHeader) -> u64 {

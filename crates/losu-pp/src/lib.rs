@@ -132,17 +132,16 @@ pub struct Lazer {
 }
 
 impl Score {
-    fn lazer_mods(&self) -> GameModsIntermode {
+    fn lazer_mods(&self) -> Option<GameModsIntermode> {
+        let lazer = self.lazer?;
         let mut mods = GameModsIntermode::from_bits(self.mods);
-        if let Some(lazer) = self.lazer {
-            if lazer.traceable {
-                mods.insert(GameModIntermode::Traceable);
-            }
-            if lazer.blinds {
-                mods.insert(GameModIntermode::Blinds);
-            }
+        if lazer.traceable {
+            mods.insert(GameModIntermode::Traceable);
         }
-        mods
+        if lazer.blinds {
+            mods.insert(GameModIntermode::Blinds);
+        }
+        Some(mods)
     }
 }
 
@@ -303,9 +302,10 @@ fn rate(system: System, map: &Map, score: &Score) -> (f64, f64, Option<u32>) {
             both!(calculator.calculate())
         }
         System::March2025 => {
-            let mut calculator = older!(osu_2025, older, score)
-                .mods(score.lazer_mods())
-                .lazer(score.lazer.is_some());
+            let mut calculator = older!(osu_2025, older, score).lazer(score.lazer.is_some());
+            if let Some(mods) = score.lazer_mods() {
+                calculator = calculator.mods(mods);
+            }
             if let Some(lazer) = score.lazer {
                 calculator = calculator
                     .large_tick_hits(lazer.large_tick_hits)
@@ -318,13 +318,16 @@ fn rate(system: System, map: &Map, score: &Score) -> (f64, f64, Option<u32>) {
         }
         System::October2025 => {
             let mut calculator = rosu_pp::Performance::new(older)
-                .mods(score.lazer_mods())
+                .mods(score.mods)
                 .lazer(score.lazer.is_some())
                 .combo(score.max_combo)
                 .n300(score.n300)
                 .n100(score.n100)
                 .n50(score.n50)
                 .misses(score.misses);
+            if let Some(mods) = score.lazer_mods() {
+                calculator = calculator.mods(mods);
+            }
             match (score.lazer, score.legacy_total_score) {
                 (Some(lazer), _) => {
                     calculator = calculator
@@ -343,13 +346,16 @@ fn rate(system: System, map: &Map, score: &Score) -> (f64, f64, Option<u32>) {
         }
         System::July2026 => {
             let mut calculator = rosu_pp_live::Performance::new(&map.live)
-                .mods(score.lazer_mods())
+                .mods(score.mods)
                 .lazer(score.lazer.is_some())
                 .combo(score.max_combo)
                 .n300(score.n300)
                 .n100(score.n100)
                 .n50(score.n50)
                 .misses(score.misses);
+            if let Some(mods) = score.lazer_mods() {
+                calculator = calculator.mods(mods);
+            }
             match (score.lazer, score.legacy_total_score) {
                 (Some(lazer), _) => {
                     calculator = calculator
