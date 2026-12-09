@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -151,11 +151,25 @@ pub fn scan_folders(
                     .into_owned()
             };
             let header = read_header(&path);
+            let key = header.as_ref().ok().map(|(header, _)| key_of(header));
             replay_ticker.tick();
-            (file_name, header)
+            (file_name, header, key, in_lazer)
         })
         .collect();
-    let mut seen_plays: HashSet<u64> = HashSet::with_capacity(replay_paths_len);
+    let mut kept: HashMap<u64, usize> = HashMap::with_capacity(replay_paths_len);
+    for (index, (file_name, _, key, in_lazer)) in parsed.iter().enumerate() {
+        let Some(key) = key else {
+            continue;
+        };
+        kept.entry(*key)
+            .and_modify(|best| {
+                let (best_name, _, _, best_in_lazer) = &parsed[*best];
+                if (in_lazer, file_name) < (best_in_lazer, best_name) {
+                    *best = index;
+                }
+            })
+            .or_insert(index);
+    }
 
     let wanted: Vec<String> = players
         .iter()
@@ -176,12 +190,14 @@ pub fn scan_folders(
         beatmaps: HashMap::new(),
         timings: ScanTimings::default(),
     };
-    for (file_name, header) in parsed {
+    for (index, (file_name, header, key, _)) in parsed.into_iter().enumerate() {
         match header {
             Err(error) => report
                 .unreadable_replays
                 .push(UnreadableReplay { file_name, error }),
-            Ok((header, _)) if !seen_plays.insert(key_of(&header)) => report.duplicates += 1,
+            Ok(_) if key.is_some_and(|key| kept.get(&key) != Some(&index)) => {
+                report.duplicates += 1
+            }
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
             Ok((header, _))
                 if !wanted.contains(&header.player_name.trim().to_lowercase())
@@ -266,7 +282,6 @@ fn list_replays(dir: &Path) -> Result<Vec<PathBuf>, ScanError> {
             paths.push(path);
         }
     }
-    paths.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
     Ok(paths)
 }
 
