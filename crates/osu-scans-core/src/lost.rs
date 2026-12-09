@@ -28,15 +28,8 @@ pub fn counted_on_maps<'a>(
 fn counted_of<'a>(groups: &Groups<'a>) -> HashMap<&'a str, Play<'a>> {
     let mut counted: HashMap<&str, Play<'a>> = HashMap::new();
     for ((md5, _), plays) in groups {
-        let kept = first_max(
-            plays
-                .iter()
-                .filter(|play| play.0.header.unix_time() < SCORE_V1_END),
-            by_score,
-        );
-        let later = plays
-            .iter()
-            .filter(|play| play.0.header.unix_time() >= SCORE_V1_END);
+        let kept = first_max(plays.iter().filter(|play| by_score_v1(play)), by_score);
+        let later = plays.iter().filter(|play| !by_score_v1(play));
         for play in kept.into_iter().chain(later) {
             counted
                 .entry(md5)
@@ -88,12 +81,12 @@ pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostS
     let counted = counted_of(&groups);
     let mut lost = Vec::new();
     for ((md5, _), plays) in &groups {
-        let Some(candidate) = first_max(plays.iter(), by_pp) else {
+        let Some(candidate) =
+            first_max(plays.iter().filter(|play| !play.0.header.is_lazer()), by_pp)
+        else {
             continue;
         };
-        let in_range = plays
-            .iter()
-            .filter(|play| play.0.header.unix_time() < SCORE_V1_END);
+        let in_range = plays.iter().filter(|play| by_score_v1(play));
         let Some(kept) = first_max(in_range, by_score) else {
             continue;
         };
@@ -129,13 +122,17 @@ pub fn find<'a>(replays: &'a [ScannedReplay], catalog: &MapCatalog) -> Vec<LostS
     lost
 }
 
+fn by_score_v1(play: &Play<'_>) -> bool {
+    play.0.header.unix_time() < SCORE_V1_END && !play.0.header.is_lazer()
+}
+
 pub fn candidate_maps<'a>(
     replays: impl IntoIterator<Item = &'a ScannedReplay>,
 ) -> BTreeSet<&'a str> {
     let mut first_score: HashMap<(&str, u32), u32> = HashMap::new();
     let mut candidates = BTreeSet::new();
     for replay in replays {
-        if replay.header.unix_time() >= SCORE_V1_END {
+        if replay.header.unix_time() >= SCORE_V1_END || replay.header.is_lazer() {
             continue;
         }
         let md5 = replay.header.beatmap_md5.as_str();
@@ -282,6 +279,47 @@ mod tests {
         ];
         assert_eq!(
             lost_names(&replays, &MapCatalog::default()),
+            pairs(&[("p", "k")])
+        );
+    }
+
+    fn set_in_lazer(mut replay: ScannedReplay) -> ScannedReplay {
+        replay.header.version = 30_000_019;
+        replay.header.lazer = Some(osu_formats::LazerScore::default());
+        replay
+    }
+
+    #[test]
+    fn a_lazer_play_is_never_lost_and_never_pushes_a_stable_play_out() {
+        let replays = [
+            set_in_lazer(play("l1", "m", 0, 10_000_000, Some(300.0), BEFORE)),
+            set_in_lazer(play("l2", "m", 0, 11_000_000, Some(250.0), BEFORE + 100)),
+            play("s", "n", 0, 10_000_000, Some(200.0), BEFORE),
+            set_in_lazer(play("l3", "n", 0, 11_000_000, Some(150.0), BEFORE + 100)),
+        ];
+        assert_eq!(lost_names(&replays, &MapCatalog::default()), pairs(&[]));
+        let counted = counted_on_maps(&replays, &MapCatalog::default());
+        assert_eq!(counted["m"].0.file_name, "l1");
+        assert_eq!(counted["n"].0.file_name, "s");
+    }
+
+    #[test]
+    fn a_stable_play_is_not_lost_where_a_lazer_play_is_worth_more() {
+        let replays = [
+            play("p", "m", 0, 10_000_000, Some(300.0), BEFORE),
+            play("k", "m", 0, 11_000_000, Some(250.0), BEFORE + 100),
+            set_in_lazer(play("l", "m", 0, 900_000, Some(320.0), BEFORE + 200)),
+        ];
+        assert_eq!(lost_names(&replays, &MapCatalog::default()), pairs(&[]));
+        let counted = counted_on_maps(&replays, &MapCatalog::default());
+        assert_eq!(counted["m"].0.file_name, "l");
+        let with_lazer_below = [
+            play("p", "m", 0, 10_000_000, Some(300.0), BEFORE),
+            play("k", "m", 0, 11_000_000, Some(250.0), BEFORE + 100),
+            set_in_lazer(play("l", "m", 0, 900_000, Some(280.0), BEFORE + 200)),
+        ];
+        assert_eq!(
+            lost_names(&with_lazer_below, &MapCatalog::default()),
             pairs(&[("p", "k")])
         );
     }

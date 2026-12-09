@@ -11,6 +11,7 @@ use crate::pp::reference_mod_bits;
 use crate::unranked_pp::{Extra, extra};
 
 pub const MONTH: i64 = 2_629_746;
+pub const LAZER_PP_SINCE: i64 = 1_706_616_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelinePlay {
@@ -29,11 +30,16 @@ pub struct TimelinePlay {
     pub online: bool,
     pub loved: bool,
     pub unranked: bool,
+    pub lazer: bool,
 }
 
 impl TimelinePlay {
     pub const fn gives_pp(&self) -> bool {
         !self.loved && !self.unranked
+    }
+
+    pub const fn counted_then(&self) -> bool {
+        !self.lazer || self.time >= LAZER_PP_SINCE
     }
 }
 
@@ -359,6 +365,7 @@ pub fn plays<R: Rater>(
                 online: false,
                 loved: extra == Some(Extra::Loved),
                 unranked: extra == Some(Extra::Unranked),
+                lazer: header.is_lazer(),
             })
         })
         .collect()
@@ -378,6 +385,12 @@ fn kept_at<'p>(sorted: &[&'p TimelinePlay], cutoff: i64, at: i64) -> Vec<&'p Tim
     let mut best: HashMap<(&str, u32), &TimelinePlay> = HashMap::new();
     let mut later = Vec::new();
     for play in sorted.iter().copied().take_while(|play| play.time <= at) {
+        if play.lazer {
+            if play.counted_then() {
+                later.push(play);
+            }
+            continue;
+        }
         if play.time >= cutoff {
             later.push(play);
             continue;
@@ -429,7 +442,11 @@ fn profile_sorted(
     let kept_total = total(&best_per_map(kept.into_iter(), system), bonus_at);
     let all_total = total(
         &best_per_map(
-            sorted.iter().copied().take_while(|play| play.time <= at),
+            sorted
+                .iter()
+                .copied()
+                .take_while(|play| play.time <= at)
+                .filter(|play| play.counted_then()),
             system,
         ),
         bonus_at,
@@ -531,7 +548,7 @@ impl<'p> Keeping<'p> {
     }
 
     fn replaced(&self, play: &TimelinePlay) -> bool {
-        !self.now.contains(&play.id)
+        !play.lazer && !self.now.contains(&play.id)
     }
 
     fn deleted(&self, play: &TimelinePlay) -> bool {
@@ -600,6 +617,9 @@ fn firsts_of(
     let mut next = 100;
     for &(at, _, play) in events {
         if let Some(play) = play {
+            if !play.counted_then() {
+                continue;
+            }
             seen.push(play);
         }
         let Some(system) = system_at(eras.starts, at) else {
@@ -730,6 +750,9 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
     let mut counted_in: Option<usize> = None;
     for &(at, _, play) in &events {
         if let Some(play) = play {
+            if !play.counted_then() {
+                continue;
+            }
             seen.push(play);
         }
         let Some(system) = system_at(eras.starts, at) else {
@@ -785,7 +808,11 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
     for play in &sorted {
         let value = live_pp(play);
         for milestone in steps_of(play, milestones_of(value, &mut next, 100)) {
-            let then = rated(play, system_at(eras.starts, play.time).unwrap_or(0)).unwrap_or(0.0);
+            let then = if play.counted_then() {
+                rated(play, system_at(eras.starts, play.time).unwrap_or(0)).unwrap_or(0.0)
+            } else {
+                0.0
+            };
             firsts_now.push(FirstPlay {
                 milestone,
                 time: play.time,
@@ -987,8 +1014,8 @@ mod tests {
     use osu_formats::{BeatmapMetadata, Mods, ReplayHeader};
 
     use super::{
-        Earlier, Eras, FirstPlay, Moved, RatedPlays, Rater, Rating, ReworkChange, TimelinePlay,
-        TotalMark, build, full_combo, plays, profile_at,
+        Earlier, Eras, FirstPlay, LAZER_PP_SINCE, Moved, RatedPlays, Rater, Rating, ReworkChange,
+        TimelinePlay, TotalMark, build, full_combo, plays, profile_at,
     };
     use crate::maps::{MapCatalog, MapInfo, MapStatus};
     use crate::{LocalBeatmap, ScannedReplay};
@@ -1407,6 +1434,7 @@ mod tests {
             online: false,
             loved: false,
             unranked: false,
+            lazer: false,
         }
     }
 
@@ -1457,6 +1485,52 @@ mod tests {
         from: 0,
         now: 10_000,
     };
+
+    fn set_in_lazer(play: TimelinePlay) -> TimelinePlay {
+        TimelinePlay {
+            lazer: true,
+            ..play
+        }
+    }
+
+    const LAZER_ERA: Eras = Eras {
+        starts: &[0],
+        breaks: &[],
+        cutoff: LAZER_PP_SINCE + 1_000_000,
+        from: 0,
+        now: LAZER_PP_SINCE + 10_000,
+    };
+
+    #[test]
+    fn a_lazer_play_counts_once_lazer_gives_pp_and_no_higher_score_pushes_it_out() {
+        let before = LAZER_PP_SINCE - 100;
+        let after = LAZER_PP_SINCE + 100;
+        let plays = [
+            set_in_lazer(play(0, "a", 0, 900, before, &[400.0])),
+            play(1, "m", 0, 200, before + 10, &[300.0]),
+            set_in_lazer(play(2, "m", 0, 100, after, &[350.0])),
+        ];
+        assert_eq!(
+            profile_at(&plays, &LAZER_ERA, before + 20, 0, before + 20, &sum),
+            (300.0, 300.0)
+        );
+        assert_eq!(
+            profile_at(&plays, &LAZER_ERA, after + 1, 0, after + 1, &sum),
+            (350.0, 350.0)
+        );
+        let timeline = build(&plays, &LAZER_ERA, &sum);
+        let then: Vec<(u32, usize)> = timeline
+            .firsts_then
+            .iter()
+            .map(|first| (first.milestone, first.play))
+            .collect();
+        assert_eq!(then, [(100, 1), (200, 1), (300, 1)]);
+        let now = &timeline.firsts_now[0];
+        assert_eq!(
+            (now.play, now.then, now.replaced, now.deleted),
+            (0, 0.0, false, false)
+        );
+    }
 
     #[test]
     fn a_play_counts_until_a_higher_score_replaces_it() {
