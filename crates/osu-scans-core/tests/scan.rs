@@ -459,6 +459,7 @@ fn a_lazer_folder_adds_its_plays_and_maps_and_skips_what_stable_already_has() {
     let folders = Folders {
         osu: Some((osu.path(), &songs)),
         lazer: Some(lazer.path()),
+        player_id: None,
     };
     let report = scan_folders(folders, &["Lemon".into()], &|_, _, _| {}).unwrap();
     let files: Vec<_> = report
@@ -494,6 +495,7 @@ fn a_lazer_folder_alone_is_enough() {
     let folders = Folders {
         osu: None,
         lazer: Some(lazer.path()),
+        player_id: None,
     };
     let report = scan_folders(folders, &["lemon".into()], &|_, _, _| {}).unwrap();
     assert_eq!(report.duplicates, 0);
@@ -506,4 +508,15 @@ fn a_lazer_folder_alone_is_enough() {
             .all(|r| r.file_name.starts_with("lazer/"))
     );
     assert!(report.replays[0].header.lazer.is_none());
+    let by_account = Folders {
+        player_id: Some(7),
+        ..folders
+    };
+    let report = scan_folders(by_account, &["New Name".into()], &|_, _, _| {}).unwrap();
+    let found: Vec<_> = report
+        .replays
+        .iter()
+        .map(|r| r.file_name.as_str())
+        .collect();
+    assert_eq!(found, [format!("lazer/{}", hash('1')).as_str()]);
 }

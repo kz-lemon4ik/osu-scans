@@ -252,6 +252,7 @@ pub fn read(
         let folders = Folders {
             osu: stable_dir.as_deref().map(|dir| (dir, songs_dir.as_path())),
             lazer: lazer_dir.as_deref(),
+            player_id: found_player.as_ref().map(|player| player.id),
         };
         osu_scans_core::scan_folders(folders, &names, &|stage, done, total| {
             let step = match stage {

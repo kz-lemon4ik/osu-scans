@@ -80,6 +80,7 @@ pub enum Stage {
 pub struct Folders<'a> {
     pub osu: Option<(&'a Path, &'a Path)>,
     pub lazer: Option<&'a Path>,
+    pub player_id: Option<u32>,
 }
 
 pub fn scan(osu_dir: &Path, songs_dir: &Path, players: &[String]) -> Result<Scan, ScanError> {
@@ -94,7 +95,7 @@ pub fn scan_with(
 ) -> Result<Scan, ScanError> {
     let folders = Folders {
         osu: Some((osu_dir, songs_dir)),
-        lazer: None,
+        ..Folders::default()
     };
     scan_folders(folders, players, progress)
 }
@@ -192,7 +193,10 @@ pub fn scan_folders(
                 report.duplicates += 1
             }
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
-            Ok((header, _)) if !wanted.contains(&header.player_name.trim().to_lowercase()) => {
+            Ok((header, _))
+                if !wanted.contains(&header.player_name.trim().to_lowercase())
+                    && !same_account(&header, folders.player_id) =>
+            {
                 report.other_player += 1
             }
             Ok((header, _)) if !ranked(&header) => report.unranked_mods += 1,
@@ -237,6 +241,11 @@ fn key_of(header: &ReplayHeader) -> PlayKey {
         header.score,
         header.player_name.trim().to_lowercase(),
     )
+}
+
+fn same_account(header: &ReplayHeader, player_id: Option<u32>) -> bool {
+    let set_by = header.lazer.as_ref().and_then(|info| info.user_id);
+    player_id.is_some() && set_by == player_id
 }
 
 fn ranked(header: &ReplayHeader) -> bool {
