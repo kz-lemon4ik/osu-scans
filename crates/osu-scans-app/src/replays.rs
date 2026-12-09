@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use osu_api::{ApiError, MAX_REPLAY};
 use osu_formats::ReplayHeader;
+use osu_scans_core::lazer_store;
 
 use crate::history::{self, SavedScan, Sent};
 use crate::rows::printable;
@@ -16,6 +17,37 @@ pub enum Outcome {
     Refused { row: usize, error: ApiError },
     Waiting { error: ApiError },
     NoFolder { dir: PathBuf },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplayFolders {
+    pub stable: PathBuf,
+    pub lazer: Option<PathBuf>,
+}
+
+impl ReplayFolders {
+    pub fn stable(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            stable: dir.into(),
+            lazer: None,
+        }
+    }
+
+    fn file(&self, name: &str) -> Result<Option<PathBuf>, PathBuf> {
+        if name.starts_with(lazer_store::PREFIX) {
+            let Some(dir) = self.lazer.as_ref().filter(|dir| dir.is_dir()) else {
+                return Err(self
+                    .lazer
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("the osu!lazer folder")));
+            };
+            return Ok(lazer_store::replay_path(dir, name));
+        }
+        if !self.stable.is_dir() {
+            return Err(self.stable.clone());
+        }
+        Ok(Some(self.stable.join(name)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,19 +154,12 @@ pub fn send_queued(
     upload: &mut Upload<'_>,
     sent: &mut Sent,
     scan: &SavedScan,
-    replays_dir: &Path,
+    folders: &ReplayFolders,
     now: i64,
     report: &mut dyn FnMut(&Outcome, Option<&Change>) -> bool,
 ) -> Vec<Outcome> {
     if sent.queued.is_empty() || sent.retry_at.is_some_and(|at| at > now) {
         return Vec::new();
-    }
-    if !replays_dir.is_dir() {
-        let outcome = Outcome::NoFolder {
-            dir: replays_dir.to_path_buf(),
-        };
-        report(&outcome, None);
-        return vec![outcome];
     }
     let mut outcomes = Vec::new();
     for row in sent.queued.clone() {
@@ -143,18 +168,26 @@ pub fn send_queued(
                 row,
                 reason: "the scan has no such play".into(),
             },
-            Some(lost) => match readable(&replays_dir.join(&lost.file)) {
-                Err(reason) => Outcome::Unreadable { row, reason },
-                Ok(bytes) => match upload(&sent.id, row, &bytes) {
-                    Ok(sha256) => Outcome::Sent { row, sha256 },
-                    Err(error) if waits(&error) => Outcome::Waiting { error },
-                    Err(error) => Outcome::Refused { row, error },
+            Some(lost) => match folders.file(&lost.file) {
+                Err(dir) => Outcome::NoFolder { dir },
+                Ok(None) => Outcome::Unreadable {
+                    row,
+                    reason: "the scan names no replay file for this play".into(),
+                },
+                Ok(Some(path)) => match readable(&path) {
+                    Err(reason) => Outcome::Unreadable { row, reason },
+                    Ok(bytes) => match upload(&sent.id, row, &bytes) {
+                        Ok(sha256) => Outcome::Sent { row, sha256 },
+                        Err(error) if waits(&error) => Outcome::Waiting { error },
+                        Err(error) => Outcome::Refused { row, error },
+                    },
                 },
             },
         };
         let last = matches!(
             outcome,
             Outcome::Waiting { .. }
+                | Outcome::NoFolder { .. }
                 | Outcome::Refused {
                     error: ApiError::NotOnServer,
                     ..
@@ -178,7 +211,7 @@ pub fn send_and_keep(
     folder: &Path,
     record: &mut Sent,
     scan: &SavedScan,
-    replays_dir: &Path,
+    folders: &ReplayFolders,
     now: i64,
     told: &mut dyn FnMut(&Outcome),
 ) -> anyhow::Result<()> {
@@ -189,7 +222,7 @@ pub fn send_and_keep(
         upload,
         record,
         scan,
-        replays_dir,
+        folders,
         now,
         &mut |outcome, change| {
             told(outcome);
@@ -248,7 +281,9 @@ mod tests {
     use osu_scans_core::grade::Grade;
     use osu_scans_core::maps::MapStatus;
 
-    use super::{Change, Outcome, apply, describe, in_top, send_and_keep, send_queued};
+    use super::{
+        Change, Outcome, ReplayFolders, apply, describe, in_top, send_and_keep, send_queued,
+    };
     use crate::history::{self, SavedScan, Sent, VERSION};
     use crate::pipeline::PotentialResult;
     use crate::rows::{Hits, LostRow, PotentialRow};
@@ -286,6 +321,16 @@ mod tests {
             dir: &Path,
             now: i64,
         ) -> Vec<Outcome> {
+            self.send_from(record, saved, &ReplayFolders::stable(dir), now)
+        }
+
+        fn send_from(
+            &mut self,
+            record: &mut Sent,
+            saved: &SavedScan,
+            folders: &ReplayFolders,
+            now: i64,
+        ) -> Vec<Outcome> {
             let calls = std::cell::RefCell::new(Vec::new());
             let answers = &mut self.answers;
             let mut changes = Vec::new();
@@ -298,7 +343,7 @@ mod tests {
                 },
                 record,
                 saved,
-                dir,
+                folders,
                 now,
                 &mut |_: &Outcome, change: Option<&Change>| {
                     if let Some(change) = change {
@@ -452,6 +497,38 @@ mod tests {
                 "the osu!Scans server takes no new replays right now; they will go out later",
             ]
         );
+    }
+
+    #[test]
+    fn a_replay_from_the_lazer_folder_is_found_there() {
+        let stable = tempfile::tempdir().unwrap();
+        let lazer = tempfile::tempdir().unwrap();
+        files(stable.path(), &[("a.osr", replay())]);
+        let hash = format!("ab{}", "0".repeat(62));
+        let stored = lazer.path().join("files/a/ab");
+        fs::create_dir_all(&stored).unwrap();
+        fs::write(stored.join(&hash), replay()).unwrap();
+        let name = format!("lazer/{hash}");
+        let saved = scan(&["a.osr", &name]);
+        let both = ReplayFolders {
+            stable: stable.path().to_path_buf(),
+            lazer: Some(lazer.path().to_path_buf()),
+        };
+        let mut uploads = Uploads::new(vec![Ok("aa"), Ok("bb")]);
+        let mut record = sent(&[0, 1]);
+        let outcomes = uploads.send_from(&mut record, &saved, &both, NOW);
+        assert!(matches!(
+            outcomes[..],
+            [Outcome::Sent { row: 0, .. }, Outcome::Sent { row: 1, .. }]
+        ));
+        let mut uploads = Uploads::new(vec![Ok("aa")]);
+        let mut record = sent(&[0, 1]);
+        let outcomes = uploads.send_at(&mut record, &saved, stable.path(), NOW);
+        assert!(matches!(
+            outcomes[..],
+            [Outcome::Sent { row: 0, .. }, Outcome::NoFolder { .. }]
+        ));
+        assert_eq!(record.queued.iter().copied().collect::<Vec<_>>(), [1]);
     }
 
     #[test]
@@ -654,7 +731,7 @@ mod tests {
             &folder,
             &mut record,
             &saved,
-            dir.path(),
+            &ReplayFolders::stable(dir.path()),
             NOW,
             &mut |outcome| told.push(describe(outcome, &saved)),
         )

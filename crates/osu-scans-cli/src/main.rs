@@ -17,7 +17,7 @@ use osu_scans_app::keys;
 use osu_scans_app::login;
 use osu_scans_app::map_table;
 use osu_scans_app::online::{Online, USER_AGENT};
-use osu_scans_app::pipeline::{self, Api, Event};
+use osu_scans_app::pipeline::{self, Api, Event, LazerFolder};
 use osu_scans_app::replays;
 use osu_scans_app::rows;
 use osu_scans_app::session::{self, Session};
@@ -58,6 +58,17 @@ struct Source {
         help = "osu! folder; found automatically and remembered once given"
     )]
     osu_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "osu!lazer data folder; found automatically and remembered once given"
+    )]
+    lazer_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        conflicts_with = "lazer_dir",
+        help = "Do not read the osu!lazer folder"
+    )]
+    no_lazer: bool,
     #[arg(long, help = "Player name; read from the osu! config by default")]
     player: Option<String>,
     #[arg(long, help = "Songs folder; read from the osu! config by default")]
@@ -354,6 +365,11 @@ fn table_for(source: &Source, events: &mut dyn FnMut(Event)) -> Option<PathBuf> 
 fn pipeline_source(source: &Source, maps: Option<&Path>) -> pipeline::Source {
     pipeline::Source {
         osu_dir: source.osu_dir.clone(),
+        lazer: match (&source.lazer_dir, source.no_lazer) {
+            (Some(dir), _) => LazerFolder::Dir(dir.clone()),
+            (None, true) => LazerFolder::Off,
+            (None, false) => LazerFolder::Auto,
+        },
         player: source.player.clone(),
         songs_dir: source.songs_dir.clone(),
         check_missing: source.check_missing,
@@ -675,8 +691,11 @@ fn submit(
         history::remember(&folder, &record)?;
         return write_waiting(path, &folder, &record, &scan);
     }
-    let replays_dir = read.osu_dir.join("Data").join("r");
-    send_replays(&mut server, &folder, &mut record, &scan, &replays_dir)?;
+    let folders = replays::ReplayFolders {
+        stable: read.osu_dir.join("Data").join("r"),
+        lazer: read.lazer_dir.clone(),
+    };
+    send_replays(&mut server, &folder, &mut record, &scan, &folders)?;
     if !record.queued.is_empty() {
         eprintln!(
             "{} replays wait; `osu-scans replays` or the window sends them later",
@@ -726,7 +745,7 @@ fn send_replays(
     folder: &Path,
     record: &mut Sent,
     scan: &SavedScan,
-    replays_dir: &Path,
+    folders: &replays::ReplayFolders,
 ) -> Result<()> {
     let mut upload = |id: &str, row: usize, bytes: &[u8]| server.upload_replay(id, row, bytes);
     replays::send_and_keep(
@@ -734,7 +753,7 @@ fn send_replays(
         folder,
         record,
         scan,
-        replays_dir,
+        folders,
         pipeline::unix_now(),
         &mut |outcome| eprintln!("{}", replays::describe(outcome, scan)),
     )
@@ -750,9 +769,17 @@ fn send_waiting_replays(source: &Source) -> Result<()> {
         .filter(|session| session.server == base.trim_end_matches('/'))
         .with_context(|| format!("sending replays needs your osu! login: {LOGIN_HINT}"))?;
     let scans_dir = history::scans_dir().context("cannot find a folder for the scans")?;
-    let replays_dir = setup::resolve_osu_dir(source.osu_dir.as_deref())?
-        .join("Data")
-        .join("r");
+    let lazer = match (&source.lazer_dir, source.no_lazer) {
+        (_, true) => None,
+        (Some(dir), false) => setup::resolve_lazer_dir(Some(dir))?,
+        (None, false) => setup::resolve_lazer_dir(None).ok().flatten(),
+    };
+    let stable = match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
+        Ok(dir) => dir.join("Data").join("r"),
+        Err(_) if source.osu_dir.is_none() && lazer.is_some() => PathBuf::new(),
+        Err(error) => return Err(error),
+    };
+    let folders = replays::ReplayFolders { stable, lazer };
     let mut server = Server::new(Http::new(USER_AGENT), &base).with_session(&session.token);
     let mut waiting = 0;
     for entry in history::list(&scans_dir) {
@@ -763,7 +790,7 @@ fn send_waiting_replays(source: &Source) -> Result<()> {
             continue;
         }
         let scan = history::load(&entry.folder)?;
-        send_replays(&mut server, &entry.folder, &mut record, &scan, &replays_dir)?;
+        send_replays(&mut server, &entry.folder, &mut record, &scan, &folders)?;
         waiting += record.queued.len();
     }
     match waiting {

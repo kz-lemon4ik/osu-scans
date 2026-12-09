@@ -12,7 +12,7 @@ use osu_scans_core::maps::{self, MapCatalog, MapSource, MapStatus, Wanted};
 use osu_scans_core::missing::{MissingError, OsuFiles, fetch_missing, missing_maps};
 use osu_scans_core::potential::{self, Play};
 use osu_scans_core::unranked_pp;
-use osu_scans_core::{Scan, ScannedReplay, Stage, lost as find_lost, pp};
+use osu_scans_core::{Folders, Scan, ScannedReplay, Stage, lost as find_lost, pp};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{self, SavedScan};
@@ -21,9 +21,9 @@ use crate::rows::{
     LostRow, OnlineRow, PotentialRow, extra_rows, online_rows, potential_rows, printable,
     rows as lost_rows,
 };
-use crate::setup;
 use crate::timeline::{self, Coverage, Formulas as _};
 use crate::timings::Timings;
+use crate::{detect, setup};
 
 const OSU_DB_STALE_AFTER: i64 = 30 * 24 * 60 * 60;
 
@@ -62,8 +62,17 @@ pub trait Api: MapSource<Error = ApiError> + OsuFiles<Error = ApiError> {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LazerFolder {
+    #[default]
+    Auto,
+    Off,
+    Dir(PathBuf),
+}
+
 pub struct Source {
     pub osu_dir: Option<PathBuf>,
+    pub lazer: LazerFolder,
     pub player: Option<String>,
     pub songs_dir: Option<PathBuf>,
     pub check_missing: bool,
@@ -94,6 +103,7 @@ impl std::error::Error for PlayerLookup {}
 pub struct Read {
     pub osu_dir: PathBuf,
     pub songs_dir: PathBuf,
+    pub lazer_dir: Option<PathBuf>,
     pub scan: Scan,
     pub pp_failed: usize,
     pub player: Option<Player>,
@@ -173,16 +183,38 @@ pub fn read(
     timings: &mut Timings,
     events: &mut dyn FnMut(Event),
 ) -> Result<Read> {
-    let osu_dir = setup::resolve_osu_dir(source.osu_dir.as_deref())?;
-    let config = setup::read_user_config(&osu_dir);
-    let player = match &source.player {
-        Some(player) => player.clone(),
-        None => setup::player(&config)?,
+    let lazer_dir = match &source.lazer {
+        LazerFolder::Off => None,
+        LazerFolder::Auto => setup::resolve_lazer_dir(None).ok().flatten(),
+        LazerFolder::Dir(dir) => setup::resolve_lazer_dir(Some(dir))?,
     };
-    let songs_dir = match &source.songs_dir {
-        Some(dir) => dir.clone(),
-        None => setup::songs_dir(&osu_dir, &config)?,
+    let stable_dir = match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
+        Ok(dir) => Some(dir),
+        Err(_) if source.osu_dir.is_none() && lazer_dir.is_some() => None,
+        Err(error) => return Err(error),
     };
+    let config = stable_dir
+        .as_deref()
+        .map(setup::read_user_config)
+        .unwrap_or_default();
+    let lazer_player = lazer_dir.as_deref().and_then(detect::lazer_player);
+    let player = match (&source.player, setup::player(&config), lazer_player) {
+        (Some(player), _, _) => player.clone(),
+        (None, Ok(player), _) => player,
+        (None, Err(_), Some(player)) if stable_dir.is_none() || config.usernames.is_empty() => {
+            player
+        }
+        (None, Err(error), _) => return Err(error),
+    };
+    let songs_dir = match (&source.songs_dir, &stable_dir) {
+        (Some(dir), _) => dir.clone(),
+        (None, Some(osu_dir)) => setup::songs_dir(osu_dir, &config)?,
+        (None, None) => lazer_dir.clone().unwrap_or_default(),
+    };
+    let osu_dir = stable_dir
+        .clone()
+        .or_else(|| lazer_dir.clone())
+        .unwrap_or_default();
     let (names, found_player) = match api.as_deref_mut() {
         Some(api) => match timings.time("player lookup", || api.player(&player)) {
             Ok(found) => (found.names.clone(), Some(found)),
@@ -199,17 +231,29 @@ pub fn read(
         },
         None => (vec![player.clone()], None),
     };
-    events(Event::Log(format!(
-        "osu!: {}",
-        printable(&osu_dir.display().to_string())
-    )));
+    if let Some(dir) = &stable_dir {
+        events(Event::Log(format!(
+            "osu!: {}",
+            printable(&dir.display().to_string())
+        )));
+    }
+    if let Some(dir) = &lazer_dir {
+        events(Event::Log(format!(
+            "osu!lazer: {}",
+            printable(&dir.display().to_string())
+        )));
+    }
     events(Event::Log(format!(
         "player: {}",
         printable(&names.join(", "))
     )));
     let started = Instant::now();
     let mut scan = forwarded(events, |sender| {
-        osu_scans_core::scan_with(&osu_dir, &songs_dir, &names, &|stage, done, total| {
+        let folders = Folders {
+            osu: stable_dir.as_deref().map(|dir| (dir, songs_dir.as_path())),
+            lazer: lazer_dir.as_deref(),
+        };
+        osu_scans_core::scan_folders(folders, &names, &|stage, done, total| {
             let step = match stage {
                 Stage::Songs => Step::Songs,
                 Stage::Replays => Step::Replays,
@@ -260,6 +304,7 @@ pub fn read(
     Ok(Read {
         osu_dir,
         songs_dir,
+        lazer_dir,
         scan,
         pp_failed,
         player: found_player,

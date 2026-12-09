@@ -46,6 +46,7 @@ pub struct Places {
     pub data_home: Option<PathBuf>,
     pub wine_prefix: Option<PathBuf>,
     pub local_app_data: Option<PathBuf>,
+    pub app_data: Option<PathBuf>,
 }
 
 impl Places {
@@ -63,6 +64,7 @@ impl Places {
                 .or_else(|| home.as_ref().map(|h| h.join(".local/share"))),
             wine_prefix: var("WINEPREFIX"),
             local_app_data: var("LOCALAPPDATA"),
+            app_data: var("APPDATA"),
             home,
         }
     }
@@ -115,6 +117,69 @@ pub fn candidates(places: &Places) -> Vec<PathBuf> {
     }
     found.push(PathBuf::from("/mnt/*/Users/*/AppData/Local/osu!"));
     found
+}
+
+pub fn lazer_candidates(places: &Places) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if let Some(app_data) = &places.app_data {
+        found.push(app_data.join("osu"));
+    }
+    if let Some(data) = &places.data_home {
+        found.push(data.join("osu"));
+    }
+    if let Some(home) = &places.home {
+        found.push(home.join("Library/Application Support/osu"));
+        found.push(home.join(".var/app/sh.ppy.osu/data/osu"));
+    }
+    if let Some(user) = &places.user {
+        for media in ["/media", "/run/media"] {
+            found.push(
+                Path::new(media)
+                    .join(user)
+                    .join("*/Users/*/AppData/Roaming/osu"),
+            );
+        }
+    }
+    found.push(PathBuf::from("/mnt/*/Users/*/AppData/Roaming/osu"));
+    found
+}
+
+pub fn find_lazer_dirs(patterns: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = patterns
+        .iter()
+        .flat_map(|pattern| expand(pattern))
+        .filter_map(|dir| lazer_dir_of(&dir))
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+pub fn lazer_dir_of(dir: &Path) -> Option<PathBuf> {
+    if let Some(moved) = moved_storage(dir)
+        && osu_scans_core::lazer_store::is_lazer_dir(&moved)
+    {
+        return Some(moved);
+    }
+    osu_scans_core::lazer_store::is_lazer_dir(dir).then(|| dir.to_path_buf())
+}
+
+fn moved_storage(dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dir.join("storage.ini")).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        (key.trim() == "FullPath" && !value.is_empty()).then(|| PathBuf::from(value))
+    })
+}
+
+pub fn lazer_player(dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(dir.join("game.ini")).ok()?;
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        (key.trim() == "Username" && !value.is_empty()).then(|| value.to_owned())
+    })
 }
 
 pub fn exe_from_command(command: &str) -> Option<&str> {
@@ -208,8 +273,60 @@ mod tests {
 
     use super::{
         Places, candidates, command_from_reg_query, command_from_wine_registry, exe_from_command,
-        find_osu_dirs, is_osu_dir,
+        find_lazer_dirs, find_osu_dirs, is_osu_dir, lazer_candidates, lazer_dir_of, lazer_player,
     };
+
+    fn lazer_folder(root: &Path) {
+        fs::create_dir_all(root.join("files")).unwrap();
+        fs::write(root.join("client.realm"), b"realm").unwrap();
+    }
+
+    #[test]
+    fn lazer_is_looked_for_where_each_system_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let linux = home.join(".local/share/osu");
+        lazer_folder(&linux);
+        let mac = home.join("Library/Application Support/osu");
+        lazer_folder(&mac);
+        let flatpak = home.join(".var/app/sh.ppy.osu/data/osu");
+        lazer_folder(&flatpak);
+        let windows = root.path().join("Roaming/osu");
+        lazer_folder(&windows);
+        fs::create_dir_all(home.join("Empty/osu")).unwrap();
+        let places = Places {
+            home: Some(home.clone()),
+            data_home: Some(home.join(".local/share")),
+            app_data: Some(root.path().join("Roaming")),
+            ..Places::default()
+        };
+        let mut expected = vec![linux, mac, flatpak, windows];
+        expected.sort();
+        assert_eq!(find_lazer_dirs(&lazer_candidates(&places)), expected);
+    }
+
+    #[test]
+    fn a_moved_lazer_storage_is_followed_and_the_player_is_read() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first");
+        fs::create_dir_all(&first).unwrap();
+        let moved = root.path().join("big disk/osu lazer");
+        lazer_folder(&moved);
+        fs::write(
+            first.join("storage.ini"),
+            format!("FullPath = {}\n", moved.display()),
+        )
+        .unwrap();
+        assert_eq!(lazer_dir_of(&first), Some(moved.clone()));
+        assert_eq!(lazer_dir_of(&root.path().join("nowhere")), None);
+        fs::write(
+            moved.join("game.ini"),
+            "Ruleset = osu\nUsername = Lemon Player\nSaveUsername = True\n",
+        )
+        .unwrap();
+        assert_eq!(lazer_player(&moved).as_deref(), Some("Lemon Player"));
+        assert_eq!(lazer_player(&first), None);
+    }
 
     fn osu_folder(root: &Path) {
         fs::create_dir_all(root.join("Data").join("r")).unwrap();

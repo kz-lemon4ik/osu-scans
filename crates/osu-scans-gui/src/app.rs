@@ -14,7 +14,7 @@ use osu_api::{ApiError, Credentials, Http, Picture, Server, UserKey};
 use osu_scans_app::combined::Sources;
 use osu_scans_app::login::{self as loopback, LoginError, PRIVACY_URL, TERMS_URL};
 use osu_scans_app::online::{Online, Player, USER_AGENT};
-use osu_scans_app::pipeline::{self, Source};
+use osu_scans_app::pipeline::{self, LazerFolder, Source};
 use osu_scans_app::rows::thousands;
 use osu_scans_app::session::{self as stored, Session as Login};
 use osu_scans_app::setup::Settings;
@@ -1478,7 +1478,8 @@ impl Session {
             return;
         };
         let osu_dir = self.window.global::<State>().get_osu_dir().to_string();
-        if osu_dir.is_empty() {
+        let lazer = self.settings.borrow().lazer_dir.clone();
+        if osu_dir.is_empty() && lazer.is_none() {
             return;
         }
         if self.replays_running.borrow().is_some() {
@@ -1493,7 +1494,10 @@ impl Session {
         };
         let stop = Arc::new(AtomicBool::new(false));
         *self.replays_running.borrow_mut() = Some((folder.to_path_buf(), stop.clone()));
-        let dir = PathBuf::from(osu_dir).join("Data").join("r");
+        let folders = replays::ReplayFolders {
+            stable: PathBuf::from(osu_dir).join("Data").join("r"),
+            lazer,
+        };
         let courier = self.courier.borrow().clone();
         let weak = self.weak.clone();
         let folder = folder.to_path_buf();
@@ -1504,7 +1508,7 @@ impl Session {
                 on_ui(&weak, move |app| app.replay_changed(&folder, &id, &change));
                 !stop.load(Ordering::Relaxed)
             };
-            let result = send::share_replays(&courier, &login, &folder, &dir, now, &mut report);
+            let result = send::share_replays(&courier, &login, &folder, &folders, now, &mut report);
             on_ui(&weak, move |app| app.replayed(&folder, result));
         });
     }
@@ -2307,6 +2311,7 @@ impl Session {
         let job = Job {
             source: Source {
                 osu_dir: None,
+                lazer: LazerFolder::Off,
                 player: None,
                 songs_dir: None,
                 check_missing: false,
@@ -2759,6 +2764,7 @@ impl Session {
         let job = Job {
             source: Source {
                 osu_dir: Some(PathBuf::from(osu_dir)),
+                lazer: LazerFolder::Auto,
                 player: Some(state.get_user_name().to_string()),
                 songs_dir: None,
                 check_missing: false,

@@ -25,6 +25,7 @@ const DEFAULT_SCORES_TO_SHOW: u16 = 10;
 #[serde(default)]
 pub struct Settings {
     pub osu_dir: Option<PathBuf>,
+    pub lazer_dir: Option<PathBuf>,
     pub player: Option<String>,
     pub include_all: bool,
     pub check_missing: bool,
@@ -46,6 +47,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             osu_dir: None,
+            lazer_dir: None,
             player: None,
             include_all: false,
             check_missing: false,
@@ -295,6 +297,37 @@ pub fn resolve_osu_dir(arg: Option<&Path>) -> Result<PathBuf> {
         save_settings(config, &settings)?;
     }
     Ok(chosen)
+}
+
+pub fn resolve_lazer_dir(arg: Option<&Path>) -> Result<Option<PathBuf>> {
+    let config = config_file();
+    let mut settings = config.as_deref().map(load_settings).unwrap_or_default();
+    let chosen = match arg {
+        Some(dir) => detect::lazer_dir_of(dir).with_context(|| {
+            format!(
+                "{} is not an osu!lazer folder: there is no files folder and client.realm inside",
+                dir.display()
+            )
+        })?,
+        None => {
+            if let Some(saved) = settings.lazer_dir.as_deref().and_then(detect::lazer_dir_of) {
+                return Ok(Some(saved));
+            }
+            match detect::find_lazer_dirs(&detect::lazer_candidates(&detect::Places::current()))
+                .as_slice()
+            {
+                [one] => one.clone(),
+                _ => return Ok(None),
+            }
+        }
+    };
+    if let Some(config) = &config
+        && settings.lazer_dir.as_deref() != Some(chosen.as_path())
+    {
+        settings.lazer_dir = Some(chosen.clone());
+        save_settings(config, &settings)?;
+    }
+    Ok(Some(chosen))
 }
 
 #[cfg(test)]

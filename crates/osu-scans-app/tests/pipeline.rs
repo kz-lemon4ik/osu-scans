@@ -9,7 +9,7 @@ use osu_scans_app::combined::{Sources, combined};
 use osu_scans_app::history;
 use osu_scans_app::online::Player;
 use osu_scans_app::pipeline::{
-    Api, Event, Lost, PlayerLookup, PotentialResult, Source, Step, fill_set_ids, find,
+    Api, Event, LazerFolder, Lost, PlayerLookup, PotentialResult, Source, Step, fill_set_ids, find,
     load_catalog, lost, potential, read, refresh_statuses, saved, unix_now,
 };
 use osu_scans_app::rows::{Hits, LostRow, OnlineRow, PotentialRow};
@@ -216,6 +216,7 @@ fn fill_osu_folder(root: &Path) {
 fn source(dir: &Path, maps: Option<PathBuf>) -> Source {
     Source {
         osu_dir: Some(dir.to_path_buf()),
+        lazer: LazerFolder::Off,
         player: Some("Lemon".into()),
         songs_dir: None,
         check_missing: false,

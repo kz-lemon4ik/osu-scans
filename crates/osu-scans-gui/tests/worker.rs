@@ -11,7 +11,7 @@ use anyhow::Result;
 use osu_api::{ApiError, Score};
 use osu_scans_app::history::{self, SavedScan};
 use osu_scans_app::online::Player;
-use osu_scans_app::pipeline::{Api, Event, Source, Step};
+use osu_scans_app::pipeline::{Api, Event, LazerFolder, Source, Step};
 use osu_scans_app::rows::{Hits, LostRow};
 use osu_scans_app::timeline::{CoverageKind, MonthPlays, SavedFirst, SavedTimeline};
 use osu_scans_core::grade::Grade;
@@ -192,6 +192,7 @@ fn job(root: &Path) -> Job {
     Job {
         source: Source {
             osu_dir: Some(osu.clone()),
+            lazer: LazerFolder::Off,
             player: Some("Lemon".into()),
             songs_dir: Some(osu.join("Songs")),
             check_missing: false,

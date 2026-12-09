@@ -82,7 +82,7 @@ pub fn share_replays(
     courier: &Courier,
     login: &Login,
     folder: &Path,
-    replays_dir: &Path,
+    folders: &replays::ReplayFolders,
     now: i64,
     report: &mut dyn FnMut(&Change) -> bool,
 ) -> Result<Shared> {
@@ -107,7 +107,7 @@ pub fn share_replays(
         &mut upload,
         &mut sent,
         &scan,
-        replays_dir,
+        folders,
         now,
         &mut |_, change| change.is_none_or(&mut *report),
     );

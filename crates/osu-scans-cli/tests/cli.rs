@@ -5,6 +5,9 @@ use std::process::{Command, Output};
 fn osu_scans(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_osu-scans"))
         .args(args)
+        .env("HOME", home)
+        .env("USER", "osu-scans-test")
+        .env_remove("APPDATA")
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
