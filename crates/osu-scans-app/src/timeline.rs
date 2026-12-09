@@ -48,6 +48,8 @@ pub struct SavedFirst {
     pub mods: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Box<FirstDetails>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lazer: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,6 +100,10 @@ pub struct SavedTimeline {
     pub playcounts: Vec<MonthPlays>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_lazer: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lazer_since: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,7 +326,7 @@ fn count(value: u32) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
-fn profile_replays(replays: &[ScannedReplay], profile: Profile<'_>) -> Vec<ScannedReplay> {
+fn profile_replays(replays: &[ScannedReplay], profile: Profile<'_>) -> Vec<(ScannedReplay, bool)> {
     let local: HashSet<(&str, u64)> = replays
         .iter()
         .map(|replay| {
@@ -340,7 +346,7 @@ fn profile_replays(replays: &[ScannedReplay], profile: Profile<'_>) -> Vec<Scann
                 return None;
             }
             let beatmap = profile.songs.get(md5)?;
-            Some(ScannedReplay {
+            let replay = ScannedReplay {
                 file_name: format!("profile-{md5}-{}-{}", row.score, row.unix_time),
                 score_page: row.score_page.clone(),
                 header: ReplayHeader {
@@ -364,7 +370,8 @@ fn profile_replays(replays: &[ScannedReplay], profile: Profile<'_>) -> Vec<Scann
                 },
                 beatmap: Some(beatmap.clone()),
                 pp: Some(row.pp),
-            })
+            };
+            Some((replay, row.lazer))
         })
         .collect()
 }
@@ -429,7 +436,12 @@ pub fn history<F: Formulas>(
     if covered.kind == CoverageKind::None {
         return None;
     }
-    let extra = profile_replays(local, profile);
+    let (extra, extra_lazer): (Vec<ScannedReplay>, Vec<bool>) =
+        profile_replays(local, profile).into_iter().unzip();
+    let lazer_of = |index: usize| match index.checked_sub(local.len()) {
+        Some(extra) => extra_lazer.get(extra).copied().unwrap_or(false),
+        None => local[index].header.is_lazer(),
+    };
     let replays: Cow<[ScannedReplay]> = if extra.is_empty() {
         Cow::Borrowed(local)
     } else {
@@ -439,6 +451,7 @@ pub fn history<F: Formulas>(
     let mut plays = timeline::plays(osu_dir, &replays, &catalog, formulas, rated, progress);
     for play in &mut plays {
         play.online = play.id >= local.len();
+        play.lazer = lazer_of(play.id);
     }
     plays.retain(|play| possible.contains(&play.time));
     if plays.iter().all(|play| play.early || !play.gives_pp()) {
@@ -528,6 +541,7 @@ pub fn history<F: Formulas>(
                 unranked: first.unranked,
                 without: None,
             })),
+            lazer: lazer_of(first.play),
         }
     };
     let titled = |reworks: Vec<ReworkChange>| -> Vec<ReworkChange> {
@@ -642,7 +656,50 @@ pub fn history<F: Formulas>(
         formulas: built.formulas,
         playcounts: profile.playcounts.to_vec(),
         partial: covered.kind == CoverageKind::Partial,
+        first_lazer: local
+            .iter()
+            .filter(|replay| replay.header.is_lazer())
+            .map(|replay| replay.header.unix_time())
+            .chain(
+                profile
+                    .rows
+                    .iter()
+                    .filter(|row| row.lazer)
+                    .map(|row| row.unix_time),
+            )
+            .filter(|time| possible.contains(time))
+            .min(),
+        lazer_since: lazer_since(local, &possible),
     })
+}
+
+fn lazer_since(replays: &[ScannedReplay], possible: &RangeInclusive<i64>) -> Option<i64> {
+    let mut months: BTreeMap<(i16, i8), (u32, u32)> = BTreeMap::new();
+    for replay in replays {
+        let time = replay.header.unix_time();
+        if let Some(month) = month_of(time).filter(|_| possible.contains(&time)) {
+            let (stable, lazer) = months.entry(month).or_default();
+            if replay.header.is_lazer() {
+                *lazer += 1;
+            } else {
+                *stable += 1;
+            }
+        }
+    }
+    let (mut stable_after, mut lazer_after) = (0, 0);
+    let mut since = None;
+    for (&month, &(stable, lazer)) in months.iter().rev() {
+        stable_after += stable;
+        lazer_after += lazer;
+        if lazer > stable && lazer_after > stable_after {
+            since = Some(month);
+        }
+    }
+    let (year, month) = since?;
+    let start = jiff::civil::date(year, month, 1)
+        .to_zoned(TimeZone::UTC)
+        .ok()?;
+    Some(start.timestamp().as_second())
 }
 
 fn saved_stars(stars: &StarFirsts, named: &dyn Fn(&FirstPlay) -> SavedFirst) -> SavedStars {
@@ -733,6 +790,7 @@ pub(crate) mod tests {
                 from_profile: false,
                 mods: String::new(),
                 details: None,
+                lazer: false,
             }],
             firsts_now: Vec::new(),
             regains: Vec::new(),
@@ -745,6 +803,8 @@ pub(crate) mod tests {
             formulas: vec![8_800.0, 9_053.0],
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         }
     }
 
@@ -1484,6 +1544,7 @@ pub(crate) mod tests {
             score_page: Some("77".to_owned()),
             unix_time,
             played: String::new(),
+            lazer: false,
         }
     }
 
@@ -1692,6 +1753,146 @@ pub(crate) mod tests {
                 mark.milestone
             );
         }
+    }
+
+    const MONTH: i64 = 31 * 86_400;
+    const MARCH_1970: i64 = 59 * 86_400;
+
+    fn lazer_played(md5: &str, score: u32, unix_time: i64) -> ScannedReplay {
+        let mut replay = played(md5, score, unix_time, "Lazer Song");
+        replay.header.version = 30_000_016;
+        replay
+    }
+
+    fn switching_player() -> Vec<ScannedReplay> {
+        vec![
+            played("a", 150_000, 5_000, "Stable Song"),
+            played("b", 120_000, 6_000, "Stable Song"),
+            played("c", 130_000, MONTH + 5_000, "Stable Song"),
+            played("d", 110_000, MONTH + 6_000, "Stable Song"),
+            lazer_played("e", 140_000, MONTH + 7_000),
+            played("f", 100_000, 2 * MONTH + 5_000, "Stable Song"),
+            lazer_played("g", 260_000, 2 * MONTH + 6_000),
+            lazer_played("h", 120_000, 2 * MONTH + 7_000),
+            lazer_played("i", 330_000, 3 * MONTH + 5_000),
+        ]
+    }
+
+    fn told_at_the_end(replays: &[ScannedReplay]) -> SavedTimeline {
+        let maps: Vec<(&str, u32, MapStatus)> = replays
+            .iter()
+            .zip(1..)
+            .map(|(replay, id)| (replay.header.beatmap_md5.as_str(), id, MapStatus::Ranked))
+            .collect();
+        history(
+            Path::new("/osu"),
+            replays,
+            Profile::default(),
+            &on_maps(&maps),
+            &TwoEras,
+            4 * MONTH,
+            &mut RatedPlays::default(),
+            &mut |_, _| {},
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn lazer_plays_are_marked_and_tell_when_lazer_began_and_took_over() {
+        let replays = switching_player();
+        let saved = told_at_the_end(&replays);
+        assert_eq!(saved.first_lazer, Some(MONTH + 7_000));
+        assert_eq!(saved.lazer_since, Some(MARCH_1970));
+        let now: Vec<(u32, bool, &str)> = saved
+            .firsts_now
+            .iter()
+            .map(|first| (first.milestone, first.lazer, first.title.as_str()))
+            .collect();
+        assert!(now.contains(&(100, true, "Lazer Song")), "{now:?}");
+        assert!(saved.firsts_then.iter().all(|first| !first.lazer));
+        assert!(
+            saved
+                .firsts_now
+                .iter()
+                .chain(&saved.firsts_then)
+                .all(|first| first.lazer == (first.title == "Lazer Song"))
+        );
+    }
+
+    #[test]
+    fn a_stable_history_has_no_lazer_marks_or_dates() {
+        let replays: Vec<ScannedReplay> = switching_player()
+            .into_iter()
+            .filter(|replay| !replay.header.is_lazer())
+            .collect();
+        let saved = told_at_the_end(&replays);
+        assert_eq!((saved.first_lazer, saved.lazer_since), (None, None));
+        assert!(
+            saved
+                .firsts_then
+                .iter()
+                .chain(&saved.firsts_now)
+                .all(|first| !first.lazer)
+        );
+        let sent = serde_json::to_value(&saved).unwrap();
+        assert!(sent.get("first_lazer").is_none() && sent.get("lazer_since").is_none());
+    }
+
+    #[test]
+    fn lazer_plays_that_never_outnumber_stable_ones_set_no_switch() {
+        let replays = vec![
+            played("a", 150_000, 5_000, "Stable Song"),
+            played("b", 120_000, MONTH + 5_000, "Stable Song"),
+            played("c", 125_000, MONTH + 6_000, "Stable Song"),
+            lazer_played("d", 130_000, MONTH + 7_000),
+            played("e", 110_000, 2 * MONTH + 5_000, "Stable Song"),
+        ];
+        let saved = told_at_the_end(&replays);
+        assert_eq!(saved.first_lazer, Some(MONTH + 7_000));
+        assert_eq!(saved.lazer_since, None);
+    }
+
+    #[test]
+    fn a_lazer_score_from_the_profile_is_marked_and_dates_the_first_lazer_play() {
+        let replays = [played("m", 150_000, 5_000, "Kimi no Shiranai Monogatari")];
+        let songs: HashMap<String, LocalBeatmap> = [
+            song("m", "Kimi no Shiranai Monogatari"),
+            song("p", "Profile Song"),
+        ]
+        .into();
+        let mut row = profile_row("p", 260_000, 6_000, "HD");
+        row.lazer = true;
+        let saved = history(
+            Path::new("/osu"),
+            &replays,
+            Profile {
+                rows: &[row],
+                songs: &songs,
+                playcounts: &[],
+            },
+            &ranked("m", 11, 22),
+            &TwoEras,
+            20_000,
+            &mut RatedPlays::default(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(saved.first_lazer, Some(6_000));
+        assert_eq!(saved.lazer_since, None);
+        let profile: Vec<(bool, bool)> = saved
+            .firsts_now
+            .iter()
+            .filter(|first| first.title == "Profile Song")
+            .map(|first| (first.from_profile, first.lazer))
+            .collect();
+        assert_eq!(profile, [(true, true)]);
+        assert!(
+            saved
+                .firsts_then
+                .iter()
+                .all(|first| first.title != "Profile Song"),
+            "a lazer score from before lazer gave pp is not a first of its time"
+        );
     }
 
     #[test]

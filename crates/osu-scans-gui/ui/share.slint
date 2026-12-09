@@ -685,6 +685,7 @@ export struct ShareMilestonePlay {
     overweighted: bool,
     unranked: bool,
     fair: bool,
+    lazer: int,
     sheet: int,
 }
 
@@ -769,6 +770,7 @@ export component MilestonePlayView inherits Rectangle {
         overweighted: root.play.overweighted;
         fair: root.play.fair;
         unranked: root.play.unranked;
+        lazer: root.play.lazer;
     }
     if root.play.ring == 3: Text {
         x: 76px;
@@ -885,6 +887,7 @@ export component MilestonesChart inherits Rectangle {
     in property <[ShareMark]> firsts;
     in property <[ShareMark]> again;
     in property <[ShareMark]> years;
+    in property <[ShareMark]> lazer;
     in property <length> plot-height: 176px;
     in property <brush> card: T.row.with-alpha(0.92);
     in property <bool> keyed: true;
@@ -965,6 +968,30 @@ export component MilestonesChart inherits Rectangle {
         font-size: 12px;
         font-weight: 600;
         horizontal-alignment: dot.side == 2 ? right : dot.side == 3 ? left : center;
+    }
+    for mark in root.lazer: Rectangle {
+        x: mark.x - 0.75px;
+        y: 26px;
+        width: 1.5px;
+        height: root.plot-height - 26px;
+        background: T.lazer.with-alpha(0.55);
+    }
+    for mark in root.lazer: Image {
+        x: mark.x + 4px;
+        y: root.plot-height - 17px;
+        width: 11px;
+        height: 13px;
+        source: @image-url("../assets/i-bolt.svg");
+        colorize: T.lazer;
+        image-fit: contain;
+    }
+    for mark in root.lazer: Text {
+        x: mark.x + 17px;
+        y: root.plot-height - 19px;
+        text: mark.label;
+        color: T.lazer;
+        font-size: 12px;
+        font-weight: 600;
     }
     for year in root.years: Text {
         x: year.x - 24px;
@@ -1141,10 +1168,12 @@ export component ShareMilestones inherits Window {
     in property <[ShareMark]> firsts;
     in property <[ShareMark]> again;
     in property <[ShareMark]> years;
+    in property <[ShareMark]> lazer;
     in property <[ShareMilestoneLane]> lanes;
     in property <int> rows;
     in property <int> extra-lines;
     in property <string> since;
+    in property <string> lazer-since;
     in property <string> now-pp;
     in property <string> peak;
     in property <string> earned;
@@ -1175,14 +1204,20 @@ export component ShareMilestones inherits Window {
                 firsts: root.firsts;
                 again: root.again;
                 years: root.years;
+                lazer: root.lazer;
             }
             HorizontalLayout {
                 height: 50px;
-                spacing: 56px;
+                spacing: root.lazer-since != "" ? 44px : 56px;
                 alignment: start;
                 MilestonesStat {
                     value: root.since;
                     label: "playing since";
+                }
+                if root.lazer-since != "": MilestonesStat {
+                    value: root.lazer-since;
+                    label: "on lazer since";
+                    tone: T.lazer;
                 }
                 MilestonesStat {
                     value: root.peak;

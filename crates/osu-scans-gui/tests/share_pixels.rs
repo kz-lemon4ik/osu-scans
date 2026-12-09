@@ -203,6 +203,7 @@ fn weighted(place: usize) -> PotentialRow {
         status: MapStatus::Ranked,
         kept_pp: None,
         extra: None,
+        lazer: false,
     }
 }
 
@@ -237,6 +238,7 @@ fn a_scan_with_a_history_gets_a_milestones_picture_a_row_taller_for_each_row_of_
         from_profile: false,
         mods: String::new(),
         details: None,
+        lazer: false,
     };
     scan.timeline = Some(SavedTimeline {
         made_at: MADE_AT,
@@ -274,6 +276,8 @@ fn a_scan_with_a_history_gets_a_milestones_picture_a_row_taller_for_each_row_of_
         formulas: vec![5_000.0],
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let images = render_images(&scan, &options, &Prepared::default(), &TimeZone::UTC).unwrap();
     let picture = images
@@ -340,6 +344,7 @@ fn a_milestone_dot_sits_on_the_line_it_marks() {
             from_profile: false,
             mods: String::new(),
             details: None,
+            lazer: false,
         }],
         firsts_now: Vec::new(),
         regains: Vec::new(),
@@ -349,6 +354,8 @@ fn a_milestone_dot_sits_on_the_line_it_marks() {
         formulas: vec![4_000.0],
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let images = render_images(&scan, &options, &Prepared::default(), &TimeZone::UTC).unwrap();
     let picture = images

@@ -308,7 +308,7 @@ pub fn view(timeline: &SavedTimeline, zone: &TimeZone) -> Option<TimelineView> {
         })
         .collect();
     let shown = crate::share::milestones::stats(timeline)?;
-    let kpis = vec![
+    let mut kpis = vec![
         Kpi {
             label: "playing since".to_owned(),
             value: shown.since,
@@ -344,6 +344,20 @@ pub fn view(timeline: &SavedTimeline, zone: &TimeZone) -> Option<TimelineView> {
             tone: 0,
         },
     ];
+    if !shown.lazer_since.is_empty() {
+        kpis.insert(
+            1,
+            Kpi {
+                label: "on lazer since".to_owned(),
+                value: shown.lazer_since,
+                note: format!(
+                    "From this month on, most of your plays are on osu!lazer. Your first lazer play: {}",
+                    shown.first_lazer
+                ),
+                tone: 5,
+            },
+        );
+    }
     let formulas = (timeline.formulas.len() == timeline.systems.len()
         && !timeline.formulas.is_empty())
     .then_some(timeline.formulas.as_slice());
@@ -591,6 +605,7 @@ mod tests {
             from_profile: false,
             mods: String::new(),
             details: None,
+            lazer: false,
         }
     }
 
@@ -749,6 +764,8 @@ mod tests {
             formulas: vec![9_800.0, 8_800.0, 9_050.0, 8_460.0],
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         }
     }
 

@@ -372,6 +372,7 @@ fn weighted_row(place: usize, title: &str, pp: f64, lost: bool, status: MapStatu
         status,
         kept_pp: lost.then_some(pp - 14.0),
         extra: None,
+        lazer: false,
     }
 }
 
@@ -398,6 +399,7 @@ fn online_row(place: usize, title: &str, pp: f64) -> OnlineRow {
         score_page: None,
         unix_time: SEPTEMBER_2024 - place as i64 * 7200,
         played: "2024-09-03".into(),
+        lazer: false,
     }
 }
 
@@ -1312,6 +1314,7 @@ fn milestone_play(
         from_profile: false,
         mods: String::new(),
         details: None,
+        lazer: false,
     }
 }
 
@@ -1517,6 +1520,8 @@ fn milestones_timeline() -> osu_scans_app::timeline::SavedTimeline {
         formulas: vec![7_400.0, 8_600.0, 8_450.0],
         playcounts,
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     };
     let reached = |series: &dyn Fn(&TimelinePoint) -> f64| {
         (1..=8)

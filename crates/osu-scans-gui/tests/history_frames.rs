@@ -99,6 +99,7 @@ fn first(
         from_profile: false,
         mods: String::new(),
         details: None,
+        lazer: false,
     }
 }
 
@@ -362,6 +363,8 @@ fn fixture() -> SavedTimeline {
         ],
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     }
 }
 

@@ -184,6 +184,8 @@ mod tests {
             formulas: Vec::new(),
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         }
     }
 

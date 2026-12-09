@@ -209,6 +209,7 @@ pub struct Item {
     pub combo: Option<u32>,
     pub kept_score: Option<u32>,
     pub kept_pp: Option<f64>,
+    pub lazer: i32,
     artist_key: String,
     title_key: String,
     version_key: String,
@@ -297,6 +298,7 @@ impl Item {
             combo: None,
             kept_score: None,
             kept_pp: None,
+            lazer: 0,
             artist_key: artist.to_lowercase(),
             title_key: title.to_lowercase(),
             version_key: version.to_lowercase(),
@@ -932,6 +934,7 @@ fn weighted_items(zone: &TimeZone, rows: &[PotentialRow]) -> Vec<Item> {
             item.kept_pp = row.kept_pp;
             item.beatmapset_id = row.beatmapset_id;
             item.extra = row.extra;
+            item.lazer = crate::share::milestones::lazer_mark(row.lazer, row.unix_time);
             item
         })
         .collect()
@@ -1376,6 +1379,7 @@ mod tests {
             score_page: None,
             unix_time: SEPTEMBER_2024,
             played: "2024-09-03".into(),
+            lazer: false,
         }
     }
 
@@ -1403,6 +1407,7 @@ mod tests {
             status: MapStatus::Loved,
             kept_pp: lost.then_some(10.0),
             extra: None,
+            lazer: false,
         }
     }
 
@@ -1524,6 +1529,24 @@ mod tests {
             },
             ..weighted(place, pp, false)
         }
+    }
+
+    #[test]
+    fn a_lazer_play_is_marked_in_its_row_and_greyed_before_lazer_gave_pp() {
+        let mut lazer = extra(1, 11, 300.0, Extra::Loved);
+        lazer.lazer = true;
+        lazer.unix_time = osu_scans_core::timeline::LAZER_PP_SINCE;
+        let mut early = lazer.clone();
+        early.unix_time = osu_scans_core::timeline::LAZER_PP_SINCE - 1;
+        let stable = extra(2, 12, 200.0, Extra::Loved);
+        let items = super::weighted_items(&TimeZone::UTC, &[lazer, early, stable]);
+        let marks: Vec<i32> = items.iter().map(|item| item.lazer).collect();
+        assert_eq!(marks, [1, 2, 0]);
+        let rows: Vec<i32> = items
+            .iter()
+            .map(|item| crate::view::row(item).lazer)
+            .collect();
+        assert_eq!(rows, [1, 2, 0]);
     }
 
     fn counted_table() -> Table {

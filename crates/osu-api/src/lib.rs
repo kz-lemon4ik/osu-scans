@@ -243,8 +243,12 @@ impl Score {
     pub fn page(&self) -> Option<String> {
         match self.best_id {
             Some(id) => (id > 0).then(|| format!("osu/{id}")),
-            None => (self.kind == "solo_score").then(|| self.id.to_string()),
+            None => self.is_lazer().then(|| self.id.to_string()),
         }
+    }
+
+    pub fn is_lazer(&self) -> bool {
+        self.kind == "solo_score"
     }
 }
 

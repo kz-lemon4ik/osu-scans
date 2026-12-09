@@ -859,6 +859,7 @@ fn history_milestones_get_their_covers_with_the_scan() {
         from_profile: false,
         mods: String::new(),
         details: None,
+        lazer: false,
     };
     scan.timeline = Some(SavedTimeline {
         made_at: 1_794_649_471,
@@ -875,6 +876,8 @@ fn history_milestones_get_their_covers_with_the_scan() {
         formulas: Vec::new(),
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let mut fetch = Pictures { asked: Vec::new() };
     let mut heard = Vec::new();

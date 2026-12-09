@@ -4716,6 +4716,7 @@ mod tests {
             },
             kept_pp: None,
             extra: Some(extra),
+            lazer: false,
         };
         let mut scan = saved_scan();
         scan.potential = Some(PotentialResult {
@@ -4779,6 +4780,7 @@ mod tests {
                 from_profile: false,
                 mods: String::new(),
                 details: None,
+                lazer: false,
             }],
             firsts_now: Vec::new(),
             regains: Vec::new(),
@@ -4788,6 +4790,8 @@ mod tests {
             formulas: vec![1_200.0],
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         }
     }
 
@@ -7026,6 +7030,7 @@ mod tests {
             status: MapStatus::Ranked,
             kept_pp: Some(150.0),
             extra: None,
+            lazer: false,
         };
         let mut scan = saved_scan();
         scan.lost = vec![row("a.osr", 11, 321.5), row("b.osr", 12, 200.0)];

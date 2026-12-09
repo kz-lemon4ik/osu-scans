@@ -385,6 +385,7 @@ pub fn chart(
         state.set_chart_firsts(empty());
         state.set_chart_again(empty());
         state.set_chart_years(empty());
+        state.set_chart_lazer(empty());
         state.set_chart_medals(ModelRc::new(VecModel::from(Vec::<ChartMedal>::new())));
         return None;
     };
@@ -394,6 +395,7 @@ pub fn chart(
     state.set_chart_firsts(share_marks(&shown.firsts));
     state.set_chart_again(share_marks(&shown.again));
     state.set_chart_years(share_marks(&shown.years));
+    state.set_chart_lazer(share_marks(&shown.lazer));
     state.set_chart_plot_height(shown.height as f32);
     let medals: Vec<ChartMedal> = match (timeline, view) {
         (Some(timeline), Some(view)) => shown
@@ -525,6 +527,7 @@ pub(crate) mod tests {
             from_profile: false,
             mods: String::new(),
             details: None,
+            lazer: false,
         }
     }
 
@@ -565,6 +568,8 @@ pub(crate) mod tests {
             formulas: Vec::new(),
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         };
         assert_eq!(
             cover_keys(&timeline),

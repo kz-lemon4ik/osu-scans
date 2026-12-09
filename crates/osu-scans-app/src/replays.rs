@@ -825,6 +825,7 @@ mod tests {
             status: MapStatus::Ranked,
             kept_pp: None,
             extra: None,
+            lazer: false,
         };
         assert!(in_top(&saved).is_empty());
         saved.potential = Some(PotentialResult {

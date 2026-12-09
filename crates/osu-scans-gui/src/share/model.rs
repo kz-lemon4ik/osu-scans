@@ -415,6 +415,7 @@ mod tests {
             status: MapStatus::Ranked,
             kept_pp: None,
             extra: None,
+            lazer: false,
         }
     }
 
@@ -506,6 +507,7 @@ mod tests {
             score_page: None,
             unix_time: MADE_AT - 86_400,
             played: String::new(),
+            lazer: false,
         }];
         top.current_pp = 500.0;
         top.extras = vec![
@@ -937,6 +939,8 @@ mod tests {
             formulas: Vec::new(),
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         });
         let full = super::player_summary(&shown);
         assert_eq!(

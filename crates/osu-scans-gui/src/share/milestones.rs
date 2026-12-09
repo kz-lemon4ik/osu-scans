@@ -6,6 +6,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use osu_scans_app::rows::thousands;
 use osu_scans_app::timeline::{MonthPlays, SavedFirst, SavedSystem, SavedTimeline};
+use osu_scans_core::timeline::LAZER_PP_SINCE;
 
 use crate::share::rasters::CoverKey;
 use crate::table::mod_acronyms;
@@ -82,7 +83,16 @@ pub struct MilestonePlay {
     pub overweighted: bool,
     pub unranked: bool,
     pub fair: bool,
+    pub lazer: i32,
     pub first: Option<Box<SavedFirst>>,
+}
+
+pub fn lazer_mark(lazer: bool, time: i64) -> i32 {
+    match (lazer, time < LAZER_PP_SINCE) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,7 +110,9 @@ pub struct Chart {
     pub firsts: Vec<Mark>,
     pub again: Vec<Mark>,
     pub years: Vec<Mark>,
+    pub lazer: Vec<Mark>,
     pub since: String,
+    pub lazer_since: String,
     pub now: String,
     pub peak: String,
     pub earned: String,
@@ -339,11 +351,19 @@ fn signed(value: f64) -> (String, Tone) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
     pub since: String,
+    pub lazer_since: String,
+    pub first_lazer: String,
     pub now: String,
     pub peak: String,
     pub earned: String,
     pub reworks: String,
     pub reworks_tone: Tone,
+}
+
+fn utc(time: i64, format: &str) -> String {
+    Timestamp::from_second(time)
+        .map(|stamp| stamp.to_zoned(TimeZone::UTC).strftime(format).to_string())
+        .unwrap_or_default()
 }
 
 pub fn stats(timeline: &SavedTimeline) -> Option<Stats> {
@@ -374,6 +394,12 @@ pub fn stats(timeline: &SavedTimeline) -> Option<Stats> {
         .unwrap_or(first.time);
     Some(Stats {
         since: year_of(since).to_string(),
+        lazer_since: timeline
+            .lazer_since
+            .map_or_else(String::new, |time| utc(time, "%b %Y")),
+        first_lazer: timeline
+            .first_lazer
+            .map_or_else(String::new, |time| utc(time, "%-d %b %Y")),
         now: thousands(last.kept),
         peak: format!(
             "{}{}",
@@ -457,6 +483,7 @@ fn card(
             .as_ref()
             .is_some_and(|details| details.unranked),
         fair: false,
+        lazer: lazer_mark(play.lazer, play.time),
         first: Some(Box::new(play.clone())),
     }
 }
@@ -865,6 +892,18 @@ pub fn chart_in(
         })
         .collect();
     let shown = stats(timeline)?;
+    let lazer = timeline
+        .first_lazer
+        .filter(|time| (start..=end).contains(time))
+        .map(|time| Mark {
+            x: vx(time) as f32,
+            y: 0.0,
+            label: "lazer".to_owned(),
+            side: Side::Above,
+            at: time,
+        })
+        .into_iter()
+        .collect();
     Some(Chart {
         subtitle: format!(
             "pp plays and total pp, {} to {}",
@@ -877,7 +916,9 @@ pub fn chart_in(
         firsts,
         again,
         years,
+        lazer,
         since: shown.since,
+        lazer_since: shown.lazer_since,
         now: shown.now,
         peak: shown.peak,
         earned: shown.earned,
@@ -928,6 +969,7 @@ mod tests {
             from_profile: false,
             mods: String::new(),
             details: None,
+            lazer: false,
         }
     }
 
@@ -998,6 +1040,8 @@ mod tests {
             formulas: vec![3_000.0, 4_000.0],
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         }
     }
 
@@ -1202,6 +1246,47 @@ mod tests {
         assert!(!lane_of(first.clone(), &[], &[]).plays[0].unranked);
         first.details.as_mut().unwrap().unranked = true;
         assert!(lane_of(first, &[], &[]).plays[0].unranked);
+    }
+
+    #[test]
+    fn a_lazer_card_is_marked_and_greyed_when_lazer_gave_no_pp_yet() {
+        let mark = |lazer: bool, time: i64| {
+            let mut first = detailed(play(1, 8, time, 8.25, 8.6));
+            first.lazer = lazer;
+            let lane = lane_of(first, &[], &[]);
+            (lane.plays[0].lazer, lane.lines())
+        };
+        assert_eq!(mark(false, JAN_2017), (0, 0));
+        assert_eq!(mark(true, super::LAZER_PP_SINCE), (1, 0));
+        assert_eq!(mark(true, super::LAZER_PP_SINCE - 1), (2, 0));
+    }
+
+    #[test]
+    fn the_chart_marks_the_first_lazer_play_and_the_stats_tell_since_when_lazer_leads() {
+        let mut shown = timeline();
+        let stable = milestones_card(&shown, &TimeZone::UTC).unwrap();
+        assert!(stable.chart.lazer.is_empty());
+        assert_eq!(stable.chart.lazer_since, "");
+        let (start, end) = (shown.points[0].time, shown.points.last().unwrap().time);
+        let first = start + (end - start) / 2;
+        shown.first_lazer = Some(first);
+        shown.lazer_since = Some(first);
+        let card = milestones_card(&shown, &TimeZone::UTC).unwrap();
+        assert_eq!(labels(&card.chart.lazer), ["lazer"]);
+        let x = f64::from(card.chart.lazer[0].x);
+        assert!((x - card.chart.x_at(first)).abs() < 0.5);
+        assert!(!card.chart.lazer_since.is_empty());
+        let stats = super::stats(&shown).unwrap();
+        assert_eq!(stats.lazer_since, card.chart.lazer_since);
+        assert!(stats.first_lazer.ends_with(&card.chart.lazer_since[4..]));
+        shown.first_lazer = Some(end + 86_400 * 400);
+        assert!(
+            milestones_card(&shown, &TimeZone::UTC)
+                .unwrap()
+                .chart
+                .lazer
+                .is_empty()
+        );
     }
 
     #[test]

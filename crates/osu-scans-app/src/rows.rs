@@ -129,6 +129,8 @@ pub struct PotentialRow {
     pub extra: Option<Extra>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<Box<PotentialRow>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lazer: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,6 +159,8 @@ pub struct OnlineRow {
     pub score_page: Option<String>,
     pub unix_time: i64,
     pub played: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lazer: bool,
 }
 
 fn api_hits(score: &Score) -> Hits {
@@ -211,6 +215,7 @@ pub fn online_rows(online: &[Score]) -> Vec<OnlineRow> {
                 score_page: score.page(),
                 unix_time: api_unix_time(score),
                 played: api_date(score),
+                lazer: score.is_lazer(),
             }
         })
         .collect()
@@ -232,6 +237,7 @@ struct Details {
     grade: Grade,
     status: MapStatus,
     kept_pp: Option<f64>,
+    lazer: bool,
 }
 
 pub fn potential_rows(
@@ -271,6 +277,7 @@ fn local_details(
         grade: grade(&play.header),
         status,
         kept_pp,
+        lazer: play.header.is_lazer(),
     }
 }
 
@@ -307,6 +314,7 @@ pub fn unranked_rows(
                         grade: api_grade(score),
                         status: MapStatus::Ranked,
                         kept_pp: None,
+                        lazer: score.is_lazer(),
                     }
                 }
                 Origin::Lost(i) => {
@@ -353,6 +361,7 @@ pub fn unranked_rows(
                 status: details.status,
                 kept_pp: details.kept_pp,
                 extra: details.extra,
+                lazer: details.lazer,
             }
         })
         .collect()
@@ -433,6 +442,7 @@ fn extra_row(
         status: details.status,
         kept_pp: None,
         extra: Some(extra.extra),
+        lazer: details.lazer,
     }
 }
 
@@ -796,6 +806,7 @@ mod tests {
             status: MapStatus::Loved,
             kept_pp: None,
             extra: Some(osu_scans_core::unranked_pp::Extra::Loved),
+            lazer: false,
         }
     }
 
@@ -898,6 +909,50 @@ mod tests {
         assert!((rows[1].weight - 0.95).abs() < 1e-12);
         assert!((rows[1].weighted - 190.0).abs() < 1e-9);
         assert_eq!(rows[1].beatmap_id, 2);
+    }
+
+    #[test]
+    fn lazer_scores_and_lazer_replays_are_marked_in_every_row() {
+        let mut lazer_score = score();
+        lazer_score.kind = "solo_score".into();
+        let mut stable_score = score();
+        stable_score.kind = "score_best_osu".into();
+        stable_score.best_id = Some(5);
+        let online = online_rows(&[lazer_score.clone(), stable_score.clone()]);
+        assert_eq!((online[0].lazer, online[1].lazer), (true, false));
+        let (mut potential, _, _) = sample();
+        potential.top.truncate(1);
+        let mut lazer_play = replay("l.osr", 2000, 320.0, 1_700_000_100);
+        lazer_play.header.version = 30_000_016;
+        let replays = vec![replay("s.osr", 1000, 150.0, 1_700_000_000), lazer_play];
+        let extras: Vec<ExtraPlay> = (0..2)
+            .map(|index| ExtraPlay {
+                replay: index,
+                extra: Extra::Loved,
+                play: Play {
+                    beatmap_id: 11,
+                    pp: 100.0 + index as f64,
+                    accuracy: 97.0,
+                },
+            })
+            .collect();
+        let rows = extra_rows(
+            &extras,
+            &HashMap::new(),
+            &replays,
+            &MapCatalog::default(),
+            1_800_000_000,
+        );
+        let marked: Vec<(&str, bool)> = rows
+            .iter()
+            .map(|row| (row.title.as_str(), row.lazer))
+            .collect();
+        assert_eq!(marked.iter().filter(|(_, lazer)| *lazer).count(), 1);
+        assert!(rows[0].lazer, "the lazer play is the best one");
+        let top = potential_rows(&potential, &[lazer_score], &[], &[], &MapCatalog::default());
+        assert!(top[0].lazer);
+        let sent = serde_json::to_value(&rows[1]).unwrap();
+        assert!(sent.get("lazer").is_none(), "stable rows say nothing");
     }
 
     #[test]

@@ -151,6 +151,7 @@ mod tests {
             status: MapStatus::Ranked,
             kept_pp: None,
             extra: None,
+            lazer: false,
         }
     }
 

@@ -94,6 +94,7 @@ component HistoryChart inherits Rectangle {
                 firsts: State.chart-firsts;
                 again: State.chart-again;
                 years: State.chart-years;
+                lazer: State.chart-lazer;
             }
             TouchArea {
                 x: 50px;
@@ -284,7 +285,7 @@ component WindowStat inherits Rectangle {
         spacing: 0px;
         Text {
             text: root.value;
-            color: root.tone == 1 ? T.up : root.tone == 3 ? T.down : root.tone == 4 ? T.acc : #ffffff;
+            color: root.tone == 1 ? T.up : root.tone == 3 ? T.down : root.tone == 4 ? T.acc : root.tone == 5 ? T.lazer : #ffffff;
             font-size: T.text-stat;
             font-weight: 600;
         }
@@ -443,6 +444,7 @@ component MilestoneCard inherits Rectangle {
         overweighted: root.play.overweighted;
         fair: root.play.fair;
         unranked: root.play.unranked;
+        lazer: root.play.lazer;
     }
     if root.play.ring == 3: Text {
         x: 90px;

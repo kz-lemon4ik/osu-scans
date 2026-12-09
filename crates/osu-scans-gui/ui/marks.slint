@@ -49,8 +49,14 @@ export component CornerMarks inherits HorizontalLayout {
     in property <bool> overweighted;
     in property <bool> unranked;
     in property <bool> fair;
-    out property <length> room: (root.loved ? 18px : 0px) + (root.overweighted ? 18px : 0px) + (root.fair ? 18px : 0px) + (root.unranked ? 18px : 0px);
-    out property <string> tip: (root.overweighted ? "Overweighted map" : "") + (root.fair ? (root.overweighted ? ", " : "") + "First without overweighted" : "") + (root.unranked ? (root.overweighted || root.fair ? ", " : "") + "Unranked map" : "") + (root.loved ? (root.overweighted || root.fair || root.unranked ? ", " : "") + "Loved map" : "");
+    in property <int> lazer;
+    out property <length> room: (root.loved ? 18px : 0px) + (root.overweighted ? 18px : 0px) + (root.fair ? 18px : 0px) + (root.unranked ? 18px : 0px) + (root.lazer > 0 ? 18px : 0px);
+    out property <string> tip: (root.lazer == 1 ? "Played on osu!lazer" : root.lazer == 2 ? "Played on osu!lazer before it gave pp" : "") + (root.overweighted ? (root.lazer > 0 ? ", " : "") + "Overweighted map" : "") + (root.fair ? (root.lazer > 0 || root.overweighted ? ", " : "") + "First without overweighted" : "") + (root.unranked ? (root.lazer > 0 || root.overweighted || root.fair ? ", " : "") + "Unranked map" : "") + (root.loved ? (root.lazer > 0 || root.overweighted || root.fair || root.unranked ? ", " : "") + "Loved map" : "");
+    if root.lazer > 0: CornerMark {
+        icon: @image-url("../assets/i-bolt.svg");
+        tone: root.lazer == 1 ? T.lazer : T.meta;
+        name: root.lazer == 1 ? "Played on osu!lazer" : "Played on osu!lazer before it gave pp";
+    }
     if root.overweighted: CornerMark {
         icon: @image-url("../assets/i-weight.svg");
         tone: T.warn;
@@ -70,6 +76,21 @@ export component CornerMarks inherits HorizontalLayout {
         icon: @image-url("../assets/i-heart.svg");
         tone: #ff66ab;
         name: "Loved map";
+    }
+}
+
+export component LazerMark inherits Rectangle {
+    in property <int> lazer;
+    width: root.lazer > 0 ? 16px : 0px;
+    height: 18px;
+    if root.lazer > 0: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        source: @image-url("../assets/i-bolt.svg");
+        colorize: root.lazer == 1 ? T.lazer : T.meta;
+        image-fit: contain;
     }
 }
 

@@ -1238,6 +1238,7 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
         status: MapStatus::Loved,
         kept_pp: None,
         extra: Some(Extra::Loved),
+        lazer: false,
     };
     let top = PotentialResult {
         current_pp: 1000.0,
@@ -1356,6 +1357,7 @@ fn online_row(beatmap_id: u32, pp: f64) -> OnlineRow {
         score_page: None,
         unix_time: 1_700_000_000,
         played: "2023-11-14 22:13".into(),
+        lazer: false,
     }
 }
 

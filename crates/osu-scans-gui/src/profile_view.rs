@@ -244,6 +244,7 @@ pub fn year_lane(rows: &[OnlineRow], year: &str, zone: &TimeZone) -> Option<Lane
                 overweighted: false,
                 unranked: false,
                 fair: false,
+                lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
                 first: None,
             })
             .collect(),
@@ -316,6 +317,7 @@ mod tests {
             score_page: None,
             unix_time,
             played: String::new(),
+            lazer: false,
         }
     }
 

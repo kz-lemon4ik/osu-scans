@@ -94,6 +94,7 @@ fn weighted(place: usize, lost: bool) -> PotentialRow {
         status: MapStatus::Ranked,
         kept_pp: None,
         extra: None,
+        lazer: false,
     }
 }
 
@@ -164,6 +165,7 @@ fn the_milestones_picture_shows_each_play_in_its_cover_inside_a_thin_frame() {
             from_profile: false,
             mods: String::new(),
             details: None,
+            lazer: false,
         }],
         firsts_now: Vec::new(),
         regains: Vec::new(),
@@ -173,6 +175,8 @@ fn the_milestones_picture_shows_each_play_in_its_cover_inside_a_thin_frame() {
         formulas: Vec::new(),
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {
@@ -254,6 +258,8 @@ fn the_account_picture_lists_every_thousand_without_a_chart() {
         formulas: Vec::new(),
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {
@@ -306,6 +312,7 @@ fn the_stars_picture_shows_a_section_for_each_kind_with_every_level() {
         from_profile: false,
         mods: String::new(),
         details: None,
+        lazer: false,
     };
     let side = || SavedStars {
         pass: vec![star(1), star(2)],
@@ -332,6 +339,8 @@ fn the_stars_picture_shows_a_section_for_each_kind_with_every_level() {
         formulas: Vec::new(),
         playcounts: Vec::new(),
         partial: false,
+        first_lazer: None,
+        lazer_since: None,
     });
     let folder = save(&dir.path().join("scans"), &history).unwrap();
     let options = ShareOptions {

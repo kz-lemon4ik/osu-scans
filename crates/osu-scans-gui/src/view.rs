@@ -246,6 +246,7 @@ pub fn row(item: &Item) -> ScoreRow {
         replay: item.replay,
         status_icon: mark.0,
         status_tip: mark.1.into(),
+        lazer: item.lazer,
     }
 }
 
@@ -873,6 +874,7 @@ mod tests {
             status,
             kept_pp: None,
             extra: None,
+            lazer: false,
         }
     }
 

@@ -136,6 +136,7 @@ fn from_online(row: &OnlineRow) -> PotentialRow {
         status: MapStatus::Ranked,
         kept_pp: None,
         extra: None,
+        lazer: false,
     }
 }
 
@@ -163,6 +164,7 @@ fn from_lost(row: &LostRow) -> PotentialRow {
         status: row.status,
         kept_pp: Some(row.kept_pp),
         extra: None,
+        lazer: false,
     }
 }
 
@@ -208,6 +210,7 @@ mod tests {
             score_page: None,
             unix_time: 1_600_000_000,
             played: String::new(),
+            lazer: false,
         }
     }
 
@@ -261,6 +264,7 @@ mod tests {
             status: MapStatus::Loved,
             kept_pp: None,
             extra: Some(kind),
+            lazer: false,
         }
     }
 

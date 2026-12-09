@@ -436,12 +436,14 @@ pub fn render_images(
         picture.set_firsts(share_marks(&card.chart.firsts));
         picture.set_again(share_marks(&card.chart.again));
         picture.set_years(share_marks(&card.chart.years));
+        picture.set_lazer(share_marks(&card.chart.lazer));
         picture.set_lanes(milestone_lanes(&card.lanes, prepared, &art, &|milestone| {
             milestone.to_string()
         }));
         picture.set_rows(i32::try_from(card.rows()).unwrap_or(i32::MAX));
         picture.set_extra_lines(i32::try_from(card.extra_lines()).unwrap_or(i32::MAX));
         picture.set_since(card.chart.since.as_str().into());
+        picture.set_lazer_since(card.chart.lazer_since.as_str().into());
         picture.set_now_pp(card.chart.now.as_str().into());
         picture.set_peak(card.chart.peak.as_str().into());
         picture.set_earned(card.chart.earned.as_str().into());
@@ -601,6 +603,7 @@ pub fn lane_items(
                             overweighted: play.overweighted,
                             fair: play.fair,
                             unranked: play.unranked,
+                            lazer: play.lazer,
                             sheet: sheet(play),
                             mods: ModelRc::new(VecModel::from(
                                 play.mods

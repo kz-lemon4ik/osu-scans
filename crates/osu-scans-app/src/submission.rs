@@ -104,6 +104,7 @@ mod tests {
             status: osu_scans_core::maps::MapStatus::Loved,
             kept_pp: None,
             extra: Some(Extra::Loved),
+            lazer: false,
         }
     }
 
@@ -213,6 +214,8 @@ mod tests {
             formulas: vec![8_000.0],
             playcounts: Vec::new(),
             partial: false,
+            first_lazer: None,
+            lazer_since: None,
         });
         kept.potential = Some(PotentialResult {
             current_pp: 8_000.0,

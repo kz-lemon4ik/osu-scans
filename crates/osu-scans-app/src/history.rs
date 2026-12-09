@@ -387,6 +387,7 @@ mod tests {
                     status: MapStatus::Loved,
                     kept_pp: (i % 2 == 1).then_some(0.1 + 0.2),
                     extra: None,
+                    lazer: false,
                 }
             })
             .collect();
@@ -415,6 +416,7 @@ mod tests {
                     score_page: None,
                     unix_time: 1_690_000_000 + i64::from(i),
                     played: "2023-07-22".into(),
+                    lazer: false,
                 }
             })
             .collect();
