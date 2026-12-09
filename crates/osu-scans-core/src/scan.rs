@@ -121,7 +121,6 @@ pub fn scan_folders(
                 }),
         );
     }
-    let stable_replays = replay_paths.len();
     let lazer_files = folders.lazer.map(lazer_store::list).transpose()?;
     if let Some(found) = &lazer_files {
         replay_paths.extend(
@@ -158,10 +157,7 @@ pub fn scan_folders(
             (file_name, header)
         })
         .collect();
-    let stable_plays: HashSet<PlayKey> = parsed[..stable_replays]
-        .iter()
-        .filter_map(|(_, header)| header.as_ref().ok().map(|(header, _)| key_of(header)))
-        .collect();
+    let mut seen_plays: HashSet<PlayKey> = HashSet::new();
 
     let wanted: Vec<String> = players
         .iter()
@@ -182,16 +178,12 @@ pub fn scan_folders(
         beatmaps: HashMap::new(),
         timings: ScanTimings::default(),
     };
-    for (index, (file_name, header)) in parsed.into_iter().enumerate() {
+    for (file_name, header) in parsed {
         match header {
             Err(error) => report
                 .unreadable_replays
                 .push(UnreadableReplay { file_name, error }),
-            Ok((header, _))
-                if index >= stable_replays && stable_plays.contains(&key_of(&header)) =>
-            {
-                report.duplicates += 1
-            }
+            Ok((header, _)) if !seen_plays.insert(key_of(&header)) => report.duplicates += 1,
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
             Ok((header, _))
                 if !wanted.contains(&header.player_name.trim().to_lowercase())
@@ -232,7 +224,7 @@ pub fn scan_folders(
     Ok(report)
 }
 
-type PlayKey = (String, i64, u32, String);
+type PlayKey = (String, i64, u32, String, u8, u32, u16);
 
 fn key_of(header: &ReplayHeader) -> PlayKey {
     (
@@ -240,6 +232,9 @@ fn key_of(header: &ReplayHeader) -> PlayKey {
         header.timestamp_ticks,
         header.score,
         header.player_name.trim().to_lowercase(),
+        header.mode,
+        header.mods.bits(),
+        header.max_combo,
     )
 }
 
@@ -272,6 +267,7 @@ fn list_replays(dir: &Path) -> Result<Vec<PathBuf>, ScanError> {
             paths.push(path);
         }
     }
+    paths.sort();
     Ok(paths)
 }
 

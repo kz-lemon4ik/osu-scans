@@ -520,3 +520,18 @@ fn a_lazer_folder_alone_is_enough() {
         .collect();
     assert_eq!(found, [format!("lazer/{}", hash('1')).as_str()]);
 }
+
+#[test]
+fn two_copies_of_one_play_count_once_wherever_they_lie() {
+    let dir = osu_folder();
+    let copy = fs::read(dir.path().join("Data/r/a.osr")).unwrap();
+    write(dir.path(), "Data/r/a copy.osr", &copy);
+    let report = scan(dir.path(), &dir.path().join("Songs"), &["Lemon".into()]).unwrap();
+    let files: Vec<_> = report
+        .replays
+        .iter()
+        .map(|r| r.file_name.as_str())
+        .collect();
+    assert_eq!(files, ["b.osr", "a copy.osr"]);
+    assert_eq!(report.duplicates, 1);
+}
