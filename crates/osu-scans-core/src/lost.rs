@@ -285,7 +285,7 @@ mod tests {
 
     fn set_in_lazer(mut replay: ScannedReplay) -> ScannedReplay {
         replay.header.version = 30_000_019;
-        replay.header.lazer = Some(osu_formats::LazerScore::default());
+        replay.header.lazer = Some(Box::default());
         replay
     }
 

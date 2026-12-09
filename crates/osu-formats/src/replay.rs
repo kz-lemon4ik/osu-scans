@@ -37,7 +37,7 @@ pub struct ReplayHeader {
     pub perfect: bool,
     pub mods: Mods,
     pub timestamp_ticks: i64,
-    pub lazer: Option<LazerScore>,
+    pub lazer: Option<Box<LazerScore>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl ReplayHeader {
         let (mut header, life) = Self::read_with_life(&mut r)?;
         let online_id = online_id(&mut r, header.version).unwrap_or(0);
         if header.version >= LAZER_INFO_VERSION {
-            header.lazer = Some(lazer_info(&mut r)?);
+            header.lazer = Some(Box::new(lazer_info(&mut r)?));
         }
         Ok((
             header,
