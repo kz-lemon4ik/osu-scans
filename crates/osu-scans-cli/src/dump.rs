@@ -20,6 +20,7 @@ pub struct Stats {
     unranked_mods: usize,
     failed: usize,
     other_server: usize,
+    copies: usize,
     selected: usize,
     beatmap_files: usize,
     unreadable_beatmaps: usize,
@@ -73,6 +74,7 @@ impl<'a> Dump<'a> {
                 unranked_mods: scan.unranked_mods,
                 failed: scan.failed,
                 other_server: scan.other_server,
+                copies: scan.duplicates,
                 selected: scan.replays.len(),
                 beatmap_files: scan.beatmap_files,
                 unreadable_beatmaps: scan.unreadable_beatmaps,
@@ -151,7 +153,7 @@ impl fmt::Display for Stats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "replay files: {} ({} selected, {} other players, {} other modes, {} unranked mods, {} failed, {} on other servers, {} unreadable)",
+            "replay files: {} ({} selected, {} other players, {} other modes, {} unranked mods, {} failed, {} on other servers, {} copies of a play already read, {} unreadable)",
             self.replay_files,
             self.selected,
             self.other_player,
@@ -159,6 +161,7 @@ impl fmt::Display for Stats {
             self.unranked_mods,
             self.failed,
             self.other_server,
+            self.copies,
             self.unreadable_replays
         )?;
         write!(
@@ -228,7 +231,7 @@ mod tests {
             unranked_mods: 2,
             failed: 3,
             other_server: 5,
-            duplicates: 0,
+            duplicates: 6,
             beatmap_files: 7,
             unreadable_beatmaps: 1,
             timings: Default::default(),
@@ -265,6 +268,7 @@ mod tests {
                 "unranked_mods": 2,
                 "failed": 3,
                 "other_server": 5,
+                "copies": 6,
                 "selected": 2,
                 "beatmap_files": 7,
                 "unreadable_beatmaps": 1,
