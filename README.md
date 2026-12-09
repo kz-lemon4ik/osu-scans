@@ -4,7 +4,7 @@
 
 <h1 align="center">osu!Scans</h1>
 
-<p align="center">Your osu!stable replays show what every rework did to your pp, when you got each milestone and which plays osu! lost.</p>
+<p align="center">Your osu!stable and osu!lazer replays show what every rework did to your pp, when you got each milestone and which plays osu! lost.</p>
 
 <p align="center">
   <a href="https://github.com/kz-lemon4ik/osu-scans/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/kz-lemon4ik/osu-scans?label=release&color=a28aea"></a>
@@ -37,7 +37,7 @@ Get the files from the [latest release](https://github.com/kz-lemon4ik/osu-scans
 
 - **Windows 10 and 11:** `osu-scans-<version>-windows-x64.exe`. It is one file and needs no installation: put it anywhere and run it. The settings, the keys, the scans and the map catalog are kept in `%APPDATA%\osu-scans`, the downloaded `.osu` files, covers and avatars in `%LOCALAPPDATA%\osu-scans`, so a newer version simply replaces the file. To remove the program, delete the file and these two folders.
 - **Linux:** `osu-scans-<version>-linux-x64.tar.gz`, for distributions with glibc 2.35 or newer. Unpack it and run `./osu-scans-gui`, or run `./install.sh` to copy the programs into `~/.local/bin` and add the launcher entry and the icons.
-- **macOS 11 or newer on Apple Silicon:** `osu-scans-<version>-macos-arm64.zip`. Unpack it and move osu!Scans to Applications. osu!stable runs on a Mac only through Wine, so pick its osu! folder with the folder button. In that dialog, Cmd+Shift+G opens a path you type or paste, and Cmd+Shift+. shows hidden folders such as `~/Library`, where Whisky and CrossOver keep their bottles.
+- **macOS 11 or newer on Apple Silicon:** `osu-scans-<version>-macos-arm64.zip`. Unpack it and move osu!Scans to Applications. osu!stable runs on a Mac only through Wine, so pick its osu! folder with the folder button; the osu!lazer folder in `~/Library/Application Support/osu` is found by itself. In that dialog, Cmd+Shift+G opens a path you type or paste, and Cmd+Shift+. shows hidden folders such as `~/Library`, where Whisky and CrossOver keep their bottles.
 - On Linux and macOS the settings and the keys are kept in `~/.config/osu-scans`, the scans and the map catalog in `~/.local/share/osu-scans`, the downloaded `.osu` files, covers and avatars in `~/.cache/osu-scans`.
 - The command line `osu-scans` comes in the Linux archive and, for Windows and macOS, in `osu-scans-cli-<version>-windows-x64.zip` and `osu-scans-cli-<version>-macos-arm64.zip`. Open a terminal in the unpacked folder and run `.\osu-scans.exe` on Windows or `./osu-scans` elsewhere, or put the program on your PATH to type `osu-scans` as below.
 - `SHA256SUMS` has the checksums of every file.
@@ -47,13 +47,13 @@ The program is not signed yet, so the first start needs one more step:
 - **Windows:** SmartScreen may say "Windows protected your PC". Choose "More info", then "Run anyway". With Smart App Control turned on in Windows 11, an unsigned program cannot start at all and cannot be allowed one by one; that ends when the builds are signed.
 - **macOS 15 and newer:** the system says it cannot verify osu!Scans. Choose Done, open System Settings, Privacy & Security, and choose "Open Anyway" next to osu!Scans. On macOS 14 and older, Control-click osu!Scans, choose Open, then Open again. For the command line, run `xattr -d com.apple.quarantine osu-scans` once.
 
-You need osu!stable with your replays, and either your osu! account or the keys of your own osu! OAuth application. Logged in with osu!, the program asks the osu!Scans server, which shares one map cache and one queue between all players; with your own keys it asks the osu! API itself. The program only reads the osu! folder and never changes or deletes what is there.
+You need your replays from osu!stable, osu!lazer or both, and either your osu! account or the keys of your own osu! OAuth application. Logged in with osu!, the program asks the osu!Scans server, which shares one map cache and one queue between all players; with your own keys it asks the osu! API itself. The program only reads the osu! folders and never changes or deletes what is there.
 
 ## Window
 
 The window runs the same scan as the command line. "Log in with osu!" opens osu!'s login in the browser once you tick "I agree to the Terms and Privacy policy": the scans you make, their pictures and the replays of their lost plays become public on the osu!Scans site. After it, the scan goes through the osu!Scans server under your account, and a wait in its queue counts down in the status line. While the window waits for the browser you can open it again or cancel. When a login expires, the window says so and returns to the login. "Use your own API keys" saves the keys of your own osu! OAuth application instead; the sheet lists the steps, and the keys are checked before they are saved. With your own keys the player name comes from the osu! config, and the pen next to the name lets you type another name, an ID or a profile link in its place; a player that is not found leaves the name as it was. The door next to the name logs out and deletes the saved login and keys, so you can switch between your account and your own keys. The card only shows the numbers of the player it names.
 
-- The osu! folder is found the same way as in the command line and remembered; the folder button picks another one.
+- The osu! and osu!lazer folders are found the same way as in the command line and remembered; the folder button picks another one of either kind, and the lazer folder shows on a second line.
 - The player card sums you up the way the badge picture and the site do: the pp your plays earned and the pp from reworks, which add up to your pp now, and, after a line, the Unranked PP and the lost pp osu! does not count; before the first scan it shows your rank and pp. Pictures on the card opens the share pictures of the shown scan, and My page opens your page on the osu!Scans site.
 - Under it, a tile for each part of the program: Milestones, Unranked PP, Lost scores and Restore maps. Restore maps comes in the next version and waits as a dimmed tile that says soon. A click opens a tile, next to the tiles in a wide window or over them in a narrow one.
 - Start scan becomes Cancel scan while a scan runs. The status tells the step, and in red what stopped it, with Details for the log. Every finished scan is kept in the scan history, and any panel opens an earlier one.
@@ -96,13 +96,22 @@ Covers come from assets.ppy.sh and are cached; Clear cache removes them.
 
 ## Milestones
 
-After a scan the window rates every play you have a replay of, and the plays of your online top 200 whose replays are gone (deleted, set on another computer or in lazer), with every pp system since 2014. Milestones has three views, like the profile on the site.
+After a scan the window rates every play you have a replay of, and the plays of your online top 200 whose replays are gone (deleted or set on another computer), with every pp system since 2014. Milestones has three views, like the profile on the site.
 
 - Plays: your pp over time, with the plays a month from your osu! profile under it on the same scale, and a lane for each 100 pp milestone: the play that first got it, every play that got it again after a rework took it, and the first play worth it by today's formula, or not held today.
 - Account: your 1k, 2k… total pp milestones and the moment you reached each by the formula of that day and by today's. Below it, every pp system since 2014: the change it made to your pp on its day and what all your plays would be worth by it today. A system from before your first play shows what it does to your plays of today against the system before it. Values for 2014 and early 2015 are estimates, under their own line and marked with ≈.
 - Stars: your first pass, full combo and perfect play at each star rating, by the formula of that day and by today's. Without EZ, HT and SO leaves out the plays with mods that make a map easier; the choice is kept, and the picture follows it.
 
 A dot on the chart shows its map, and a click opens it on osu!. A play known only from the online top says from the osu! profile and fills only the highest milestone it reaches, a first that osu! deleted later says deleted by osu!, and a weight in the corner marks a play on a map that broke a pp system for a while. Plays set before their map was ranked never counted and are left out; the next first names the earlier one. Replays of other servers, whose score numbers are far below osu!'s, are left out everywhere. Hover a rework to see the three maps it moved most. The history is saved with the scan, so an earlier scan opens without counting again. When the folder has no replays of the player, or only a few saved ones, the window says so and shows no milestones, peak or reworks. When replays of a part of the months you played are missing (more than 5% of your plays), it says where the replays start, calls the plays the earliest here instead of the first, and marks the peak and the reworks as estimates with ≈.
+
+## osu!lazer
+
+The program reads the osu!lazer data folder next to the osu! one: `%APPDATA%\osu` on Windows, `~/.local/share/osu` on Linux (or the Flatpak folder), `~/Library/Application Support/osu` on macOS, and the folder lazer moved its files to when `storage.ini` says so. `--lazer-dir` points at another one and `--no-lazer` leaves it out. The lazer folder alone is enough, and the player name then comes from lazer's settings.
+
+- A lazer replay brings the mods with their settings and the slider tail and tick hits, so its pp is the one lazer gives. A play counts only with mods that give pp in lazer at their default settings: Classic, a changed speed or another changed setting give none, like Relax does on stable.
+- osu! never dropped a lazer play, so lazer plays are never lost and never push a stable play out; a stable play that a better lazer play on the same map beats is not lost either.
+- Lazer plays gave pp from 30 January 2024. An older lazer play counts by today's formula but not back then.
+- Stable replays that lazer copied when it imported stable are counted once, and a lazer play is the player's by the account it was set on, whatever name it carries.
 
 ## Unranked PP
 

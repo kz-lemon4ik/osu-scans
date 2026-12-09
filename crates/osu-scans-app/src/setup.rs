@@ -278,7 +278,7 @@ pub fn resolve_osu_dir(arg: Option<&Path>) -> Result<PathBuf> {
             {
                 [one] => one.clone(),
                 [] => bail!(
-                    "osu! folder not found, pass --osu-dir <path> once and it will be remembered"
+                    "osu! folder not found, pass --osu-dir <path> (or --lazer-dir <path> for osu!lazer) once and it will be remembered"
                 ),
                 many => bail!(
                     "several osu! folders found, pick one with --osu-dir: {}",

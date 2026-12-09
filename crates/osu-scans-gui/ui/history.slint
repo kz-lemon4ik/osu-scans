@@ -1139,7 +1139,7 @@ export component HistoryPanel inherits Rectangle {
         if !State.history-ready && !State.history-busy && State.has-results && State.history-gone == "": EmptyState {
             vertical-stretch: 1;
             title: "No milestones in this scan";
-            text: "A new scan builds them from your osu!stable replays and profile.";
+            text: "A new scan builds them from your osu!stable and osu!lazer replays and profile.";
             action: "Scan again";
             action-enabled: !State.busy;
             act => {

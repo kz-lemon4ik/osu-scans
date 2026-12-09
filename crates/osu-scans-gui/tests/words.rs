@@ -34,7 +34,7 @@ fn the_window_uses_one_word_for_one_thing_and_says_nothing_twice() {
         }
     }
     for right in [
-        "A new scan builds them from your osu!stable replays and profile.",
+        "A new scan builds them from your osu!stable and osu!lazer replays and profile.",
         "Scan again to add them.",
         "Copies the link to your pictures on the osu!Scans site",
         "How many plays the Lost scores and Potential Top pictures list",

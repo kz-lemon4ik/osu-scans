@@ -69,7 +69,10 @@ struct Source {
         help = "Do not read the osu!lazer folder"
     )]
     no_lazer: bool,
-    #[arg(long, help = "Player name; read from the osu! config by default")]
+    #[arg(
+        long,
+        help = "Player name; read from the osu! config, or from osu!lazer's settings, by default"
+    )]
     player: Option<String>,
     #[arg(long, help = "Songs folder; read from the osu! config by default")]
     songs_dir: Option<PathBuf>,
