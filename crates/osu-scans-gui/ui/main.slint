@@ -44,6 +44,10 @@ export component MainWindow inherits Window {
         root.two-columns = root.width >= 1300px;
         if (root.two-columns) {
             State.show-results = false;
+            if (State.milestones-first && State.feature == 1) {
+                State.feature = 2;
+            }
+            State.milestones-first = false;
             State.columns-took-over();
         }
     }

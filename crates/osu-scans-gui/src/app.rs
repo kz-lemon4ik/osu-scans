@@ -1096,8 +1096,13 @@ impl Session {
 
     fn start_on_milestones(&self) {
         let state = self.window.global::<State>();
-        if self.window.get_two_columns() && state.get_feature() == 1 {
+        if state.get_feature() != 1 {
+            return;
+        }
+        if self.window.get_two_columns() {
             state.set_feature(2);
+        } else {
+            state.set_milestones_first(true);
         }
     }
 
@@ -4581,6 +4586,23 @@ mod tests {
         let (window, session, _root) = session(1600.0);
         session.start_on_milestones();
         assert_eq!(window.global::<State>().get_feature(), 2);
+    }
+
+    #[test]
+    fn a_window_that_widens_after_the_first_start_opens_on_the_milestones() {
+        let (window, session, _root) = session(650.0);
+        session.start_on_milestones();
+        assert_eq!(window.global::<State>().get_feature(), 1);
+        window.window().set_size(LogicalSize::new(1_600.0, 800.0));
+        slint::platform::update_timers_and_animations();
+        assert!(window.get_two_columns());
+        assert_eq!(window.global::<State>().get_feature(), 2);
+        window.window().set_size(LogicalSize::new(650.0, 800.0));
+        slint::platform::update_timers_and_animations();
+        window.global::<State>().set_feature(1);
+        window.window().set_size(LogicalSize::new(1_600.0, 800.0));
+        slint::platform::update_timers_and_animations();
+        assert_eq!(window.global::<State>().get_feature(), 1);
     }
 
     #[test]
