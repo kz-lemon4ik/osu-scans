@@ -205,10 +205,7 @@ pub fn scan_folders(
                 report.duplicates += 1
             }
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
-            Ok((header, _))
-                if !wanted.contains(&header.player_name.trim().to_lowercase())
-                    && !same_account(&header, folders.player_id) =>
-            {
+            Ok((header, _)) if !belongs(&header, &wanted, folders.player_id) => {
                 report.other_player += 1
             }
             Ok((header, _)) if !ranked(&header) => report.unranked_mods += 1,
@@ -278,9 +275,16 @@ fn key_of(header: &ReplayHeader) -> u64 {
     hasher.finish()
 }
 
-fn same_account(header: &ReplayHeader, player_id: Option<u32>) -> bool {
-    let set_by = header.lazer.as_ref().and_then(|info| info.user_id);
-    player_id.is_some() && set_by == player_id
+fn belongs(header: &ReplayHeader, wanted: &[String], player_id: Option<u32>) -> bool {
+    let set_by = header
+        .lazer
+        .as_ref()
+        .and_then(|info| info.user_id)
+        .filter(|id| *id > 1);
+    match (set_by, player_id) {
+        (Some(set_by), Some(player)) => set_by == player,
+        _ => wanted.contains(&header.player_name.trim().to_lowercase()),
+    }
 }
 
 fn ranked(header: &ReplayHeader) -> bool {

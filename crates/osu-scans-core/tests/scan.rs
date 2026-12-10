@@ -545,6 +545,19 @@ fn a_lazer_folder_alone_is_enough() {
         .map(|r| r.file_name.as_str())
         .collect();
     assert_eq!(found, [format!("lazer/{}", hash('1')).as_str()]);
+    let someone_else = Folders {
+        player_id: Some(8),
+        ..folders
+    };
+    let report = scan_folders(someone_else, &["lemon".into()], &|_, _, _| {}).unwrap();
+    assert_eq!(report.replays.len(), 2);
+    assert_eq!(report.other_player, 1);
+    assert!(
+        report
+            .replays
+            .iter()
+            .all(|r| r.file_name != format!("lazer/{}", hash('1')))
+    );
 }
 
 #[test]

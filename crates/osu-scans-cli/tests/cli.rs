@@ -375,4 +375,30 @@ fn a_lazer_folder_given_by_a_relative_path_still_finds_its_maps() {
     assert_eq!(dump["stats"]["pp_failed_beatmaps"], 0);
     let path = dump["replays"][0]["beatmap"]["path"].as_str().unwrap();
     assert!(Path::new(path).is_absolute(), "{path}");
+    let nameless = Command::new(env!("CARGO_BIN_EXE_osu-scans"))
+        .args([
+            "scan",
+            "--offline",
+            "--lazer-dir",
+            "lazer",
+            "--output",
+            "out.json",
+        ])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("USER", "osu-scans-test")
+        .env_remove("APPDATA")
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("OSU_SCANS_SERVER", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert!(!nameless.status.success());
+    assert!(
+        text(&nameless.stderr)
+            .contains("no player name in the osu!lazer settings, pass --player <name>"),
+        "{}",
+        text(&nameless.stderr)
+    );
 }

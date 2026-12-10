@@ -205,6 +205,9 @@ pub fn read(
         (None, Err(_), Some(player)) if stable_dir.is_none() || config.usernames.is_empty() => {
             player
         }
+        (None, Err(_), None) if stable_dir.is_none() => {
+            anyhow::bail!("no player name in the osu!lazer settings, pass --player <name>")
+        }
         (None, Err(error), _) => return Err(error),
     };
     let songs_dir = match (&source.songs_dir, &stable_dir) {
