@@ -3721,6 +3721,7 @@ mod tests {
 
     #[test]
     fn the_chosen_osu_decides_which_folders_a_scan_reads() {
+        let _files = files();
         let (window, session, root) = session(650.0);
         let state = window.global::<State>();
         let lazer = root.dir.path().join("lazer");
