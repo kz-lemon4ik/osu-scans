@@ -12,6 +12,7 @@ use crate::unranked_pp::{Extra, extra};
 
 pub const MONTH: i64 = 2_629_746;
 pub const LAZER_PP_SINCE: i64 = 1_706_616_000;
+pub const LAZER_MEDALS_SINCE: i64 = 1_710_115_200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelinePlay {
@@ -40,6 +41,10 @@ impl TimelinePlay {
 
     pub const fn counted_then(&self) -> bool {
         !self.lazer || self.time >= LAZER_PP_SINCE
+    }
+
+    pub const fn medal_then(&self) -> bool {
+        !self.lazer || self.time >= LAZER_MEDALS_SINCE
     }
 }
 
@@ -248,7 +253,7 @@ pub fn full_combo(header: &ReplayHeader, max_combo: u32) -> bool {
 }
 
 const NO_FAIL: u32 = 1;
-const EASIER: u32 = 2 | 256 | 4_096;
+const EASIER: u32 = 2 | 256;
 
 fn finite(values: Vec<Option<f64>>) -> Vec<Option<f64>> {
     values
@@ -833,21 +838,22 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
         .first()
         .map(|play| events_of(&unranked, eras, play.time.max(eras.from)))
         .unwrap_or_default();
-    let star_firsts = |keep: fn(&TimelinePlay) -> bool, of: StarPlays| {
+    let star_firsts = |keep: fn(&TimelinePlay) -> bool, of: StarPlays, medals: bool| {
         let (plays, events) = match of {
             StarPlays::Ranked => (&sorted, &events),
             StarPlays::WithLoved => (&every, &every_event),
             StarPlays::Unranked => (&unranked, &unranked_events),
         };
-        star_firsts(plays, events, eras, keep, &keeping)
+        star_firsts(plays, events, eras, (keep, medals), &keeping)
     };
     let kinds = |of: StarPlays,
+                 medals: bool,
                  pass: fn(&TimelinePlay) -> bool,
                  full_combo: fn(&TimelinePlay) -> bool,
                  perfect: fn(&TimelinePlay) -> bool| {
-        let (pass_then, pass_now) = star_firsts(pass, of);
-        let (full_combo_then, full_combo_now) = star_firsts(full_combo, of);
-        let (perfect_then, perfect_now) = star_firsts(perfect, of);
+        let (pass_then, pass_now) = star_firsts(pass, of, medals);
+        let (full_combo_then, full_combo_now) = star_firsts(full_combo, of, medals);
+        let (perfect_then, perfect_now) = star_firsts(perfect, of, medals);
         (
             StarFirsts {
                 pass: pass_then,
@@ -864,6 +870,7 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
     let every_kind = |of: StarPlays| {
         kinds(
             of,
+            false,
             |play| !play.no_fail,
             |play| play.full_combo,
             |play| play.perfect,
@@ -872,6 +879,7 @@ pub fn build(plays: &[TimelinePlay], eras: &Eras, total: Total) -> Timeline {
     let strict_kinds = |of: StarPlays| {
         kinds(
             of,
+            true,
             |play| !play.no_fail && !play.easier,
             |play| play.full_combo && !play.no_fail && !play.easier,
             |play| play.perfect && !play.no_fail && !play.easier,
@@ -941,7 +949,7 @@ fn star_firsts(
     sorted: &[&TimelinePlay],
     events: &[Event<'_>],
     eras: &Eras,
-    keep: fn(&TimelinePlay) -> bool,
+    (keep, medals): (fn(&TimelinePlay) -> bool, bool),
     keeping: &Keeping,
 ) -> (Vec<FirstPlay>, Vec<FirstPlay>) {
     let live = keeping.live;
@@ -964,7 +972,7 @@ fn star_firsts(
     let mut next = 1;
     for &(at, _, play) in events {
         let candidates: Vec<&TimelinePlay> = match play {
-            Some(play) if keep(play) => {
+            Some(play) if keep(play) && (!medals || play.medal_then()) => {
                 seen.push(play);
                 vec![play]
             }
@@ -2118,6 +2126,32 @@ mod tests {
             [(1, 2, 300)]
         );
         assert_eq!(reached(&timeline.stars_now_strict.pass), [(1, 2, 300)]);
+    }
+
+    #[test]
+    fn the_medal_milestones_take_lazer_plays_only_once_lazer_gave_medals() {
+        let early = super::LAZER_MEDALS_SINCE - 10;
+        let late = super::LAZER_MEDALS_SINCE + 10;
+        let plays = [
+            TimelinePlay {
+                lazer: true,
+                ..starred(play(0, "a", 0, 100, early, &[100.0]), &[3.4], false, false)
+            },
+            starred(play(1, "b", 0, 100, late, &[100.0]), &[2.3], false, false),
+        ];
+        let timeline = build(&plays, &ONE, &sum);
+        assert_eq!(
+            reached(&timeline.stars_then.pass),
+            [(1, 0, early), (2, 0, early), (3, 0, early)]
+        );
+        assert_eq!(
+            reached(&timeline.stars_then_strict.pass),
+            [(1, 1, late), (2, 1, late)]
+        );
+        assert_eq!(
+            reached(&timeline.stars_now_strict.pass),
+            [(1, 0, early), (2, 0, early), (3, 0, early)]
+        );
     }
 
     #[test]

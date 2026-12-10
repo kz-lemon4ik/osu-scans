@@ -615,6 +615,7 @@ export component Link inherits Rectangle {
 
 export component LabeledTick inherits Rectangle {
     in property <string> label;
+    in property <string> tip;
     in property <bool> checked;
     callback toggled(bool);
     height: 38px;
@@ -643,6 +644,30 @@ export component LabeledTick inherits Rectangle {
             color: T.lbl;
             font-size: T.text-body;
             vertical-alignment: center;
+        }
+        if root.tip != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                Image {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 15px;
+                    height: 15px;
+                    source: @image-url("../assets/i-circle-help.svg");
+                    colorize: hint.has-hover ? T.lbl : T.meta;
+                    image-fit: contain;
+                }
+                hint := HintArea {
+                    accessible-role: image;
+                    accessible-label: "What is " + root.label + "?";
+                    accessible-description: root.tip;
+                    tip: root.tip;
+                    anchor: parent.absolute-position;
+                    anchor-height: parent.height;
+                }
+            }
         }
     }
 }

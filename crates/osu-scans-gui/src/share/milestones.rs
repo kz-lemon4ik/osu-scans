@@ -475,7 +475,7 @@ fn card(
         version: play.version.clone(),
         day: stamp(play.time, zone, "%-d %b %Y"),
         time: stamp(play.time, zone, "%H:%M"),
-        then: if mark == 2 {
+        then: if mark == 2 && matches!(scale, Scale::Pp) {
             "\u{2014}".to_owned()
         } else {
             format!(
@@ -1306,6 +1306,18 @@ mod tests {
         .remove(0);
         assert_eq!(mixed.plays[0].lazer, super::CLASSIC);
         assert_eq!(mixed.plays[0].mods, ["HD", "CL"]);
+        let mut early = detailed(play(1, 8, super::LAZER_PP_SINCE - 1, 8.25, 8.6));
+        early.lazer = true;
+        let stars = super::lanes_of(
+            &[early],
+            &[],
+            &[],
+            (super::Scale::Stars, &[], false),
+            &TimeZone::UTC,
+        )
+        .remove(0);
+        assert_eq!(stars.plays[0].lazer, 2);
+        assert_eq!(stars.plays[0].then, "8.25");
     }
 
     #[test]

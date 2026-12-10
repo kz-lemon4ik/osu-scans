@@ -606,7 +606,8 @@ component StarTicks inherits HorizontalLayout {
     spacing: 22px;
     alignment: start;
     if State.has-strict-stars: LabeledTick {
-        label: "Without EZ, HT and SO";
+        label: "As osu! medals";
+        tip: "Ranked maps only, with With Loved and With Unranked off; no Easy, No Fail or Half Time; and osu!lazer plays only from 11 March 2024, when osu!lazer began to give medals.";
         checked: State.stars-strict;
         toggled(on) => {
             State.stars-strict-picked(on);
