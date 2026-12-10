@@ -81,6 +81,7 @@ export component StatusLine inherits Rectangle {
         text: root.idle ? "Ready to scan" : State.status;
         color: State.status-failed ? T.down : root.idle ? T.k : T.ftext;
         font-size: T.text-body;
+        horizontal-alignment: root.marked ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
         wrap: word-wrap;
         overflow: elide;
     }
