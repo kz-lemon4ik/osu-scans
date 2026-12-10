@@ -258,6 +258,7 @@ fn item(row: &ShareRow, prepared: &Prepared, art: &Art) -> ShareItem {
         cover: cover.unwrap_or_default(),
         mods: ModelRc::new(VecModel::from(mods)),
         status_icon: row.mark,
+        lazer: row.lazer,
     }
 }
 
@@ -437,6 +438,7 @@ pub fn render_images(
         picture.set_again(share_marks(&card.chart.again));
         picture.set_years(share_marks(&card.chart.years));
         picture.set_lazer(share_marks(&card.chart.lazer));
+        picture.set_lazer_early(card.chart.lazer_early);
         picture.set_lanes(milestone_lanes(&card.lanes, prepared, &art, &|milestone| {
             milestone.to_string()
         }));
@@ -488,6 +490,7 @@ pub fn render_images(
                 .collect::<Vec<_>>(),
         )));
         picture.set_since(card.stats.since.as_str().into());
+        picture.set_lazer_since(card.stats.lazer_since.as_str().into());
         picture.set_now_pp(card.stats.now.as_str().into());
         picture.set_peak(card.stats.peak.as_str().into());
         picture.set_earned(card.stats.earned.as_str().into());

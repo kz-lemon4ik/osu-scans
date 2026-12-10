@@ -111,6 +111,7 @@ pub struct Chart {
     pub again: Vec<Mark>,
     pub years: Vec<Mark>,
     pub lazer: Vec<Mark>,
+    pub lazer_early: bool,
     pub since: String,
     pub lazer_since: String,
     pub now: String,
@@ -463,11 +464,15 @@ fn card(
         version: play.version.clone(),
         day: stamp(play.time, zone, "%-d %b %Y"),
         time: stamp(play.time, zone, "%H:%M"),
-        then: format!(
-            "{}{}",
-            about(approximate_at(systems, play.time)),
-            scale.show(play.then)
-        ),
+        then: if lazer_mark(play.lazer, play.time) == 2 {
+            "\u{2014}".to_owned()
+        } else {
+            format!(
+                "{}{}",
+                about(approximate_at(systems, play.time)),
+                scale.show(play.then)
+            )
+        },
         now: scale.show(play.now),
         below: scale.below(play.now, milestone),
         mods: mod_acronyms(&play.mods)
@@ -622,7 +627,7 @@ fn dots(
 }
 
 fn lazer_box(x: f64, height: f64) -> LabelBox {
-    (x + 2.0, height - 21.0, x + 56.0, height - 3.0)
+    (x + 2.0, height - 21.0, x + 126.0, height - 3.0)
 }
 
 fn label_box(center: f64, top: f64, width: f64) -> LabelBox {
@@ -906,7 +911,7 @@ pub fn chart_in(
         .map(|time| Mark {
             x: vx(time) as f32,
             y: 0.0,
-            label: "lazer".to_owned(),
+            label: "first lazer play".to_owned(),
             side: Side::Above,
             at: time,
         })
@@ -925,6 +930,7 @@ pub fn chart_in(
         again,
         years,
         lazer,
+        lazer_early: first_lazer.is_some_and(|time| time < LAZER_PP_SINCE),
         since: shown.since,
         lazer_since: shown.lazer_since,
         now: shown.now,
@@ -1262,11 +1268,18 @@ mod tests {
             let mut first = detailed(play(1, 8, time, 8.25, 8.6));
             first.lazer = lazer;
             let lane = lane_of(first, &[], &[]);
-            (lane.plays[0].lazer, lane.lines())
+            (
+                lane.plays[0].lazer,
+                lane.lines(),
+                lane.plays[0].then.clone(),
+            )
         };
-        assert_eq!(mark(false, JAN_2017), (0, 0));
-        assert_eq!(mark(true, super::LAZER_PP_SINCE), (1, 0));
-        assert_eq!(mark(true, super::LAZER_PP_SINCE - 1), (2, 0));
+        assert_eq!(mark(false, JAN_2017), (0, 0, "8".to_owned()));
+        assert_eq!(mark(true, super::LAZER_PP_SINCE), (1, 0, "8".to_owned()));
+        assert_eq!(
+            mark(true, super::LAZER_PP_SINCE - 1),
+            (2, 0, "\u{2014}".to_owned())
+        );
     }
 
     #[test]
@@ -1280,7 +1293,8 @@ mod tests {
         shown.first_lazer = Some(first);
         shown.lazer_since = Some(first);
         let card = milestones_card(&shown, &TimeZone::UTC).unwrap();
-        assert_eq!(labels(&card.chart.lazer), ["lazer"]);
+        assert_eq!(labels(&card.chart.lazer), ["first lazer play"]);
+        assert_eq!(card.chart.lazer_early, first < super::LAZER_PP_SINCE);
         let x = f64::from(card.chart.lazer[0].x);
         assert!((x - card.chart.x_at(first)).abs() < 0.5);
         assert!(!card.chart.lazer_since.is_empty());

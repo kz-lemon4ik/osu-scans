@@ -233,14 +233,14 @@ fn changed_chips(
 
 fn new_in(version: &str) -> Option<&'static str> {
     match version {
-        "7.27.1" => Some("Unranked PP"),
+        "7.27.1" => Some("Unranked PP and osu!lazer support"),
         _ => None,
     }
 }
 
 fn update_note(version: &str) -> String {
     match new_in(version) {
-        Some(feature) => format!("Updated to {version}: {feature} is new, scan again to see it"),
+        Some(feature) => format!("Updated to {version}: {feature}, scan again to see them"),
         None => format!("Updated to {version}: a new scan shows everything it brings"),
     }
 }
@@ -5283,11 +5283,14 @@ mod tests {
 
     #[test]
     fn an_update_names_what_is_new_in_it() {
-        assert_eq!(super::new_in("7.27.1"), Some("Unranked PP"));
+        assert_eq!(
+            super::new_in("7.27.1"),
+            Some("Unranked PP and osu!lazer support")
+        );
         assert_eq!(super::new_in("7.27.0"), None);
         assert_eq!(
             super::update_note("7.27.1"),
-            "Updated to 7.27.1: Unranked PP is new, scan again to see it"
+            "Updated to 7.27.1: Unranked PP and osu!lazer support, scan again to see them"
         );
         assert_eq!(
             super::update_note("7.27.0"),

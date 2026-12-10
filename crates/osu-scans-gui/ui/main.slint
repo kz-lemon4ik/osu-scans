@@ -216,7 +216,7 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { height: root.compact ? 12px : 18px; }
                 Text {
-                    text: "osu! folder";
+                    text: State.osu-dir != "" && State.lazer-dir != "" ? "osu! folders" : "osu! folder";
                     color: T.lbl;
                     font-size: T.text-heading;
                     font-weight: 600;
@@ -255,7 +255,7 @@ export component MainWindow inherits Window {
                                 spacing: 2px;
                                 if State.osu-dir != "": Text {
                                     horizontal-alignment: left;
-                                    text: State.osu-dir;
+                                    text: State.lazer-dir != "" ? "osu!stable: " + State.osu-dir : State.osu-dir;
                                     color: T.ftext;
                                     font-size: T.text-body;
                                     font-italic: true;

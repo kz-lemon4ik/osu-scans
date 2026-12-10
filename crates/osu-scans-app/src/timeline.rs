@@ -674,7 +674,7 @@ pub fn history<F: Formulas>(
 }
 
 fn lazer_since(replays: &[ScannedReplay], possible: &RangeInclusive<i64>) -> Option<i64> {
-    let mut months: BTreeMap<(i16, i8), (u32, u32)> = BTreeMap::new();
+    let mut months: BTreeMap<(i16, i8), (i64, i64)> = BTreeMap::new();
     for replay in replays {
         let time = replay.header.unix_time();
         if let Some(month) = month_of(time).filter(|_| possible.contains(&time)) {
@@ -686,16 +686,23 @@ fn lazer_since(replays: &[ScannedReplay], possible: &RangeInclusive<i64>) -> Opt
             }
         }
     }
-    let (mut stable_after, mut lazer_after) = (0, 0);
-    let mut since = None;
-    for (&month, &(stable, lazer)) in months.iter().rev() {
-        stable_after += stable;
-        lazer_after += lazer;
-        if lazer > stable && lazer_after > stable_after {
-            since = Some(month);
-        }
-    }
-    let (year, month) = since?;
+    let counts: Vec<((i16, i8), i64, i64)> = months
+        .into_iter()
+        .map(|(month, (stable, lazer))| (month, stable, lazer))
+        .collect();
+    let switched = |from: usize| {
+        let mut lead = 0;
+        counts[from..].iter().all(|(_, stable, lazer)| {
+            lead += lazer - stable;
+            lead >= 0
+        })
+    };
+    let (year, month) = counts
+        .iter()
+        .enumerate()
+        .skip_while(|(_, (_, stable, _))| *stable == 0)
+        .find(|(index, (_, stable, lazer))| lazer > stable && switched(*index))
+        .map(|(_, (month, _, _))| *month)?;
     let start = jiff::civil::date(year, month, 1)
         .to_zoned(TimeZone::UTC)
         .ok()?;
@@ -1849,6 +1856,67 @@ pub(crate) mod tests {
         ];
         let saved = told_at_the_end(&replays);
         assert_eq!(saved.first_lazer, Some(MONTH + 7_000));
+        assert_eq!(saved.lazer_since, None);
+    }
+
+    #[test]
+    fn a_month_of_trying_lazer_long_before_the_move_is_not_the_switch() {
+        let mut replays = vec![
+            lazer_played("t", 140_000, 5_000),
+            lazer_played("u", 150_000, 6_000),
+        ];
+        for month in 1..4 {
+            for play in 0..3 {
+                replays.push(played(
+                    &format!("s{month}{play}"),
+                    120_000,
+                    month * MONTH + 5_000 + i64::from(play),
+                    "Stable Song",
+                ));
+            }
+        }
+        for play in 0..20 {
+            replays.push(lazer_played(
+                &format!("l{play}"),
+                130_000,
+                4 * MONTH + 5_000 + play,
+            ));
+        }
+        let saved = history(
+            Path::new("/osu"),
+            &replays,
+            Profile::default(),
+            &on_maps(
+                &replays
+                    .iter()
+                    .zip(1..)
+                    .map(|(replay, id)| (replay.header.beatmap_md5.as_str(), id, MapStatus::Ranked))
+                    .collect::<Vec<_>>(),
+            ),
+            &TwoEras,
+            5 * MONTH,
+            &mut RatedPlays::default(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(saved.first_lazer, Some(5_000));
+        let may = 120 * 86_400;
+        assert_eq!(saved.lazer_since, Some(may));
+    }
+
+    #[test]
+    fn a_lazer_only_player_has_no_switch() {
+        let replays: Vec<ScannedReplay> = (0..6)
+            .map(|play| {
+                lazer_played(
+                    &format!("l{play}"),
+                    130_000 + play as u32 * 1_000,
+                    MONTH * play + 5_000,
+                )
+            })
+            .collect();
+        let saved = told_at_the_end(&replays);
+        assert_eq!(saved.first_lazer, Some(5_000));
         assert_eq!(saved.lazer_since, None);
     }
 

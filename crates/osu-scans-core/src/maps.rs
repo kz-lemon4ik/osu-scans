@@ -271,11 +271,22 @@ pub struct FillReport {
     pub not_found: usize,
 }
 
-pub fn wanted(replays: &[ScannedReplay], catalog: &MapCatalog, local: &MapCatalog) -> Vec<Wanted> {
+pub fn wanted(
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+    local: &MapCatalog,
+    local_saved: Option<i64>,
+) -> Vec<Wanted> {
     let mut groups: HashMap<(&str, u32), usize> = HashMap::new();
     let mut hints: HashMap<&str, Option<u32>> = HashMap::new();
+    let mut newest: HashMap<&str, i64> = HashMap::new();
     for replay in replays.iter().filter(|replay| replay.pp.is_some()) {
         let md5 = replay.header.beatmap_md5.as_str();
+        let time = replay.header.unix_time();
+        newest
+            .entry(md5)
+            .and_modify(|seen| *seen = (*seen).max(time))
+            .or_insert(time);
         *groups
             .entry((md5, reference_mod_bits(replay.header.mods)))
             .or_default() += 1;
@@ -296,7 +307,10 @@ pub fn wanted(replays: &[ScannedReplay], catalog: &MapCatalog, local: &MapCatalo
     let mut wanted: Vec<Wanted> = hints
         .into_iter()
         .filter(|(md5, _)| {
-            catalog.get(md5).is_none() && (repeated.contains(md5) || local.get(md5).is_none())
+            let known_locally = local.get(md5).is_some()
+                && local_saved
+                    .is_none_or(|saved| newest.get(md5).is_none_or(|time| *time <= saved));
+            catalog.get(md5).is_none() && (repeated.contains(md5) || !known_locally)
         })
         .map(|(md5, beatmap_id)| Wanted {
             md5: md5.to_owned(),
@@ -778,6 +792,34 @@ mod tests {
     }
 
     #[test]
+    fn a_map_played_after_osu_db_was_last_saved_is_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.json");
+        std::fs::write(
+            &path,
+            r#"{"version":1,"maps":{"f":{"beatmap_id":66,"status":"loved","ranked_at":null}}}"#,
+        )
+        .unwrap();
+        let local = MapCatalog::load(&path).unwrap();
+        let mut late = replay("f", 0, Some(100.0), Some(66));
+        late.header.timestamp_ticks = ReplayHeader::ticks_at(2_000_000);
+        let asked = |saved: Option<i64>| {
+            wanted(
+                std::slice::from_ref(&late),
+                &MapCatalog::default(),
+                &local,
+                saved,
+            )
+            .into_iter()
+            .map(|item| item.md5)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(asked(Some(1_000_000)), ["f"]);
+        assert!(asked(Some(3_000_000)).is_empty());
+        assert!(asked(None).is_empty());
+    }
+
+    #[test]
     fn wanted_lists_maps_with_lost_chances_and_maps_osu_db_does_not_know() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("maps.json");
@@ -809,7 +851,7 @@ mod tests {
             replay("g", 0, None, Some(77)),
         ];
         assert_eq!(
-            wanted(&replays, &catalog, &local),
+            wanted(&replays, &catalog, &local, None),
             [
                 Wanted {
                     md5: "a".into(),

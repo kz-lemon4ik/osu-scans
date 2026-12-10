@@ -313,11 +313,11 @@ pub fn resolve_lazer_dir(arg: Option<&Path>) -> Result<Option<PathBuf>> {
             if let Some(saved) = settings.lazer_dir.as_deref().and_then(detect::lazer_dir_of) {
                 return Ok(Some(saved));
             }
-            match detect::find_lazer_dirs(&detect::lazer_candidates(&detect::Places::current()))
-                .as_slice()
-            {
-                [one] => one.clone(),
-                _ => return Ok(None),
+            match detect::newest_lazer_dir(&detect::find_lazer_dirs(&detect::lazer_candidates(
+                &detect::Places::current(),
+            ))) {
+                Some(dir) => dir,
+                None => return Ok(None),
             }
         }
     };

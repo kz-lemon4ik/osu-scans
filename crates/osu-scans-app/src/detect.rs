@@ -155,6 +155,17 @@ pub fn find_lazer_dirs(patterns: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
+pub fn newest_lazer_dir(found: &[PathBuf]) -> Option<PathBuf> {
+    found
+        .iter()
+        .max_by_key(|dir| {
+            std::fs::metadata(dir.join("client.realm"))
+                .and_then(|meta| meta.modified())
+                .ok()
+        })
+        .cloned()
+}
+
 pub fn lazer_dir_of(dir: &Path) -> Option<PathBuf> {
     if let Some(moved) = moved_storage(dir)
         && osu_scans_core::lazer_store::is_lazer_dir(&moved)
@@ -178,7 +189,8 @@ pub fn lazer_player(dir: &Path) -> Option<String> {
     text.lines().find_map(|line| {
         let (key, value) = line.split_once('=')?;
         let value = value.trim();
-        (key.trim() == "Username" && !value.is_empty()).then(|| value.to_owned())
+        (key.trim() == "Username" && !value.is_empty() && !value.contains('@'))
+            .then(|| value.to_owned())
     })
 }
 
@@ -274,6 +286,7 @@ mod tests {
     use super::{
         Places, candidates, command_from_reg_query, command_from_wine_registry, exe_from_command,
         find_lazer_dirs, find_osu_dirs, is_osu_dir, lazer_candidates, lazer_dir_of, lazer_player,
+        newest_lazer_dir,
     };
 
     fn lazer_folder(root: &Path) {
@@ -326,6 +339,16 @@ mod tests {
         .unwrap();
         assert_eq!(lazer_player(&moved).as_deref(), Some("Lemon Player"));
         assert_eq!(lazer_player(&first), None);
+        fs::write(
+            moved.join("game.ini"),
+            "Username = someone@example.test\nSaveUsername = True\n",
+        )
+        .unwrap();
+        assert_eq!(
+            lazer_player(&moved),
+            None,
+            "an e-mail of the login is no name"
+        );
     }
 
     fn osu_folder(root: &Path) {
@@ -441,5 +464,27 @@ mod tests {
             ..Places::default()
         };
         assert!(find_osu_dirs(&candidates(&places)).contains(&custom));
+    }
+
+    #[test]
+    fn of_several_lazer_folders_the_one_used_last_is_taken() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = |name: &str, age: u64| {
+            let dir = home.path().join(name);
+            fs::create_dir_all(dir.join("files")).unwrap();
+            let realm = fs::File::create(dir.join("client.realm")).unwrap();
+            realm
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
+                .unwrap();
+            dir
+        };
+        let old = folder("appimage", 86_400 * 30);
+        let used = folder("flatpak", 60);
+        assert_eq!(
+            newest_lazer_dir(&[old.clone(), used.clone()]),
+            Some(used.clone())
+        );
+        assert_eq!(newest_lazer_dir(&[used.clone(), old]), Some(used));
+        assert_eq!(newest_lazer_dir(&[]), None);
     }
 }

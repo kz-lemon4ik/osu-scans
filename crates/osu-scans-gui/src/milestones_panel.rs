@@ -396,6 +396,7 @@ pub fn chart(
     state.set_chart_again(share_marks(&shown.again));
     state.set_chart_years(share_marks(&shown.years));
     state.set_chart_lazer(share_marks(&shown.lazer));
+    state.set_chart_lazer_early(shown.lazer_early);
     state.set_chart_plot_height(shown.height as f32);
     let medals: Vec<ChartMedal> = match (timeline, view) {
         (Some(timeline), Some(view)) => shown

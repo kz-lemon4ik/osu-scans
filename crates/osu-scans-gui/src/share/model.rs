@@ -39,6 +39,7 @@ pub struct ShareRow {
     pub sub_red: String,
     pub lost: bool,
     pub mark: i32,
+    pub lazer: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +108,7 @@ pub fn lost_rows(scan: &SavedScan, options: &ShareOptions) -> Vec<ShareRow> {
                 sub_red: lost_text(row.pp, row.counted()),
                 lost: false,
                 mark: status_mark(Some(row.status)).0,
+                lazer: 0,
             }
         })
         .collect()
@@ -144,6 +146,7 @@ pub fn potential_rows(scan: &SavedScan, options: &ShareOptions) -> Vec<ShareRow>
                 .map_or_else(String::new, |kept| lost_text(row.pp, kept)),
             lost: row.lost,
             mark: status_mark(Some(row.status)).0,
+            lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
         })
         .collect()
 }
@@ -237,6 +240,7 @@ pub fn unranked_picture(scan: &SavedScan, options: &ShareOptions) -> Option<Unra
                 .map_or_else(String::new, |kept| lost_text(row.pp, kept)),
             lost: row.lost,
             mark: play_mark(Some(row.status), row.extra).0,
+            lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
         })
         .collect();
     let accuracy = if counted.rows.is_empty() {

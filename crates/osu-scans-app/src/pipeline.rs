@@ -108,6 +108,7 @@ pub struct Read {
     pub pp_failed: usize,
     pub player: Option<Player>,
     pub local: MapCatalog,
+    pub local_saved: Option<i64>,
 }
 
 pub struct Lost {
@@ -295,6 +296,13 @@ pub fn read(
             "{pp_failed} beatmaps could not be loaded for pp"
         )));
     }
+    if scan.replays.is_empty() && scan.other_player > 0 {
+        events(Event::Log(format!(
+            "none of the {} replays of osu!standard here are by {}: if you play under another name, pass it with --player",
+            scan.other_player,
+            printable(&player)
+        )));
+    }
     let mut local = timings.time("osu!.db", || local_maps(&osu_dir, events));
     if let Some(note) = stale_osu_db(&osu_dir, &scan) {
         events(Event::Log(note));
@@ -302,7 +310,9 @@ pub fn read(
     if let Some(path) = &source.map_table {
         local = timings.time("map table", || with_table(path, &scan, local, events));
     }
+    let local_saved = osu_db_saved(&osu_dir).filter(|_| !local.is_empty());
     Ok(Read {
+        local_saved,
         osu_dir,
         songs_dir,
         lazer_dir,
@@ -313,18 +323,26 @@ pub fn read(
     })
 }
 
-fn stale_osu_db(osu_dir: &Path, scan: &Scan) -> Option<String> {
-    let saved_at = std::fs::metadata(osu_dir.join("osu!.db"))
+fn osu_db_saved(osu_dir: &Path) -> Option<i64> {
+    let saved = std::fs::metadata(osu_dir.join("osu!.db"))
         .and_then(|meta| meta.modified())
         .ok()?
         .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_secs() as i64;
-    let newest = scan
-        .replays
+        .ok()?;
+    i64::try_from(saved.as_secs()).ok()
+}
+
+fn newest_stable_play(replays: &[osu_scans_core::ScannedReplay]) -> Option<i64> {
+    replays
         .iter()
+        .filter(|replay| !replay.header.is_lazer())
         .map(|replay| replay.header.unix_time())
-        .max()?;
+        .max()
+}
+
+fn stale_osu_db(osu_dir: &Path, scan: &Scan) -> Option<String> {
+    let saved_at = osu_db_saved(osu_dir)?;
+    let newest = newest_stable_play(&scan.replays)?;
     if newest - saved_at <= OSU_DB_STALE_AFTER {
         return None;
     }
@@ -454,7 +472,7 @@ pub fn load_catalog(
     let started = Instant::now();
     let catalog_path = catalog_file(maps);
     let mut catalog = open_catalog(catalog_path.as_deref())?;
-    let wanted = maps::wanted(&read.scan.replays, &catalog, &read.local);
+    let wanted = maps::wanted(&read.scan.replays, &catalog, &read.local, read.local_saved);
     if !wanted.is_empty() {
         match api {
             Some(api) => {
@@ -782,4 +800,48 @@ pub fn potential(
         online: online_rows(&scores),
         extras,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use osu_formats::{Mods, ReplayHeader};
+    use osu_scans_core::ScannedReplay;
+
+    fn played(version: i32, unix_time: i64) -> ScannedReplay {
+        ScannedReplay {
+            file_name: format!("{version}-{unix_time}.osr"),
+            score_page: None,
+            header: ReplayHeader {
+                mode: 0,
+                version,
+                beatmap_md5: String::new(),
+                player_name: String::new(),
+                replay_md5: String::new(),
+                count_300: 1,
+                count_100: 0,
+                count_50: 0,
+                count_geki: 0,
+                count_katu: 0,
+                count_miss: 0,
+                score: 1,
+                max_combo: 1,
+                perfect: false,
+                mods: Mods::from_bits(0),
+                timestamp_ticks: ReplayHeader::ticks_at(unix_time),
+                lazer: None,
+            },
+            beatmap: None,
+            pp: None,
+        }
+    }
+
+    #[test]
+    fn only_osu_stable_plays_tell_whether_osu_db_is_kept_up_to_date() {
+        let replays = [
+            played(20190906, 1_600_000_000),
+            played(30_000_016, 1_800_000_000),
+        ];
+        assert_eq!(super::newest_stable_play(&replays), Some(1_600_000_000));
+        assert_eq!(super::newest_stable_play(&replays[1..]), None);
+    }
 }

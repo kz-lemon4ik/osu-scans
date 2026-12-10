@@ -1,5 +1,5 @@
 import { T } from "theme.slint";
-import { CornerMarks, NumbersLine, StatusMark } from "marks.slint";
+import { CornerMarks, LazerMark, NumbersLine, StatusMark } from "marks.slint";
 
 export struct ShareMod {
     icon: image,
@@ -23,6 +23,7 @@ export struct ShareItem {
     has-cover: bool,
     mods: [ShareMod],
     status-icon: int,
+    lazer: int,
 }
 
 export struct ShareArt {
@@ -71,7 +72,9 @@ component ShareRow inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
+            spacing: 2px;
             StatusMark { icon: root.item.status-icon; }
+            if root.item.lazer > 0: LazerMark { lazer: root.item.lazer; }
         }
         VerticalLayout {
             alignment: center;
@@ -888,6 +891,7 @@ export component MilestonesChart inherits Rectangle {
     in property <[ShareMark]> again;
     in property <[ShareMark]> years;
     in property <[ShareMark]> lazer;
+    in property <bool> lazer-early;
     in property <length> plot-height: 176px;
     in property <brush> card: T.row.with-alpha(0.92);
     in property <bool> keyed: true;
@@ -974,7 +978,7 @@ export component MilestonesChart inherits Rectangle {
         y: 26px;
         width: 1.5px;
         height: root.plot-height - 26px;
-        background: T.lazer.with-alpha(0.55);
+        background: (root.lazer-early ? T.meta : T.lazer).with-alpha(0.55);
     }
     for mark in root.lazer: Image {
         x: mark.x + 4px;
@@ -982,14 +986,14 @@ export component MilestonesChart inherits Rectangle {
         width: 11px;
         height: 13px;
         source: @image-url("../assets/i-bolt.svg");
-        colorize: T.lazer;
+        colorize: root.lazer-early ? T.meta : T.lazer;
         image-fit: contain;
     }
     for mark in root.lazer: Text {
         x: mark.x + 17px;
         y: root.plot-height - 19px;
         text: mark.label;
-        color: T.lazer;
+        color: root.lazer-early ? T.meta : T.lazer;
         font-size: 12px;
         font-weight: 600;
     }
@@ -1169,6 +1173,7 @@ export component ShareMilestones inherits Window {
     in property <[ShareMark]> again;
     in property <[ShareMark]> years;
     in property <[ShareMark]> lazer;
+    in property <bool> lazer-early;
     in property <[ShareMilestoneLane]> lanes;
     in property <int> rows;
     in property <int> extra-lines;
@@ -1205,6 +1210,7 @@ export component ShareMilestones inherits Window {
                 again: root.again;
                 years: root.years;
                 lazer: root.lazer;
+                lazer-early: root.lazer-early;
             }
             HorizontalLayout {
                 height: 50px;
@@ -1216,7 +1222,7 @@ export component ShareMilestones inherits Window {
                 }
                 if root.lazer-since != "": MilestonesStat {
                     value: root.lazer-since;
-                    label: "on lazer since";
+                    label: "mostly lazer since";
                     tone: T.lazer;
                 }
                 MilestonesStat {
@@ -1330,6 +1336,7 @@ export component ShareAccount inherits Window {
     in property <length> track: 470px;
     in property <[ShareAccountRow]> rows;
     in property <string> since;
+    in property <string> lazer-since;
     in property <string> now-pp;
     in property <string> peak;
     in property <string> earned;
@@ -1354,11 +1361,16 @@ export component ShareAccount inherits Window {
             }
             HorizontalLayout {
                 height: 50px;
-                spacing: 56px;
+                spacing: root.lazer-since != "" ? 44px : 56px;
                 alignment: start;
                 MilestonesStat {
                     value: root.since;
                     label: "playing since";
+                }
+                if root.lazer-since != "": MilestonesStat {
+                    value: root.lazer-since;
+                    label: "mostly lazer since";
+                    tone: T.lazer;
                 }
                 MilestonesStat {
                     value: root.peak;

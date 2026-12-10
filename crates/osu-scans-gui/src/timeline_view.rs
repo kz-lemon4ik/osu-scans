@@ -348,10 +348,10 @@ pub fn view(timeline: &SavedTimeline, zone: &TimeZone) -> Option<TimelineView> {
         kpis.insert(
             1,
             Kpi {
-                label: "on lazer since".to_owned(),
+                label: "mostly lazer since".to_owned(),
                 value: shown.lazer_since,
                 note: format!(
-                    "From this month on, most of your plays are on osu!lazer. Your first lazer play: {}",
+                    "From this month on, osu!lazer plays never fell behind osu!stable ones. First lazer play: {}",
                     shown.first_lazer
                 ),
                 tone: 5,
