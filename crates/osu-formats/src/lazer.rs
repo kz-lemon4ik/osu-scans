@@ -14,6 +14,15 @@ pub struct LazerScore {
     pub slider_tail_hits: u32,
     pub large_tick_hits: u32,
     pub small_tick_hits: u32,
+    pub most: Most,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Most {
+    pub objects: u32,
+    pub slider_tails: u32,
+    pub large_ticks: u32,
+    pub small_ticks: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,14 +36,16 @@ impl LazerScore {
         let Value::Object(info) = serde_json::from_slice(text).ok()? else {
             return None;
         };
-        let statistics = info.get("statistics").and_then(Value::as_object);
-        let count = |name| {
-            statistics
+        let field = |group: &str, name: &str| {
+            info.get(group)
+                .and_then(Value::as_object)
                 .and_then(|counts| counts.get(name))
                 .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .unwrap_or(0)
         };
+        let count = |name| field("statistics", name);
+        let most = |name| field("maximum_statistics", name);
         let mods = match info.get("mods") {
             None => Vec::new(),
             Some(Value::Array(mods)) => mods
@@ -58,7 +69,31 @@ impl LazerScore {
             slider_tail_hits: count("slider_tail_hit"),
             large_tick_hits: count("large_tick_hit"),
             small_tick_hits: count("small_tick_hit"),
+            most: Most {
+                objects: most("great"),
+                slider_tails: most("slider_tail_hit"),
+                large_ticks: most("large_tick_hit"),
+                small_ticks: most("small_tick_hit"),
+            },
         })
+    }
+
+    pub fn accuracy(&self, n300: u32, n100: u32, n50: u32) -> Option<f64> {
+        let most = self.most;
+        let full = 300 * u64::from(most.objects)
+            + 150 * u64::from(most.slider_tails)
+            + 30 * u64::from(most.large_ticks)
+            + 10 * u64::from(most.small_ticks);
+        if most.objects == 0 || full == 0 {
+            return None;
+        }
+        let got = 300 * u64::from(n300)
+            + 100 * u64::from(n100)
+            + 50 * u64::from(n50)
+            + 150 * u64::from(self.slider_tail_hits.min(most.slider_tails))
+            + 30 * u64::from(self.large_tick_hits.min(most.large_ticks))
+            + 10 * u64::from(self.small_tick_hits.min(most.small_ticks));
+        Some((got as f64 / full as f64 * 100.0).min(100.0))
     }
 
     pub fn is_ranked(&self) -> bool {
@@ -203,5 +238,18 @@ mod tests {
                 String::from_utf8_lossy(text)
             );
         }
+    }
+
+    #[test]
+    fn lazer_accuracy_counts_slider_tails_and_ticks_against_the_maxima_of_the_map() {
+        let info = LazerScore::from_json(
+            br#"{"rank":"A","statistics":{"great":1618,"ok":198,"meh":3,"miss":5,"large_tick_hit":453,"slider_tail_hit":301},"maximum_statistics":{"great":1824,"large_tick_hit":453,"slider_tail_hit":315}}"#,
+        )
+        .unwrap();
+        let accuracy = info.accuracy(1618, 198, 3).unwrap();
+        assert!((accuracy - 92.772).abs() < 0.001, "{accuracy}");
+        assert_eq!(info.rank, "A");
+        let without = LazerScore::from_json(br#"{"rank":"A","statistics":{"great":10}}"#).unwrap();
+        assert_eq!(without.accuracy(10, 0, 0), None);
     }
 }

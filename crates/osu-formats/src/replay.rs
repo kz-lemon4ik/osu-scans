@@ -195,6 +195,18 @@ impl ReplayHeader {
         self.version >= LAZER_VERSION
     }
 
+    pub fn mod_acronyms(&self) -> String {
+        match &self.lazer {
+            Some(info) => info
+                .mods
+                .iter()
+                .map(|one| one.acronym.as_str())
+                .filter(|acronym| acronym.len() == 2)
+                .collect(),
+            None => self.mods.acronyms(),
+        }
+    }
+
     pub fn unix_time(&self) -> i64 {
         self.timestamp_ticks
             .saturating_sub(TICKS_AT_UNIX_EPOCH)
@@ -366,6 +378,7 @@ fn life_pairs(text: &[u8]) -> bool {
 mod tests {
     use super::{Outcome, ReplayError, ReplayHeader};
     use crate::Mods;
+    use crate::lazer::LazerScore;
 
     const TICKS_2024_10_28_11_17_00: i64 = 638_657_110_200_000_000;
     const HEADER_LEN: usize = 112;
@@ -1026,5 +1039,19 @@ mod tests {
             ..Sample::default()
         });
         assert_eq!(header.unix_time(), 1_600_000_000);
+    }
+
+    #[test]
+    fn a_lazer_play_names_its_lazer_mods_and_a_stable_play_its_bits() {
+        let mut header = parse(Sample::default());
+        header.mods = Mods::from_bits(8 | 64);
+        assert_eq!(header.mod_acronyms(), "HDDT");
+        header.lazer = Some(Box::new(
+            LazerScore::from_json(
+                br#"{"mods":[{"acronym":"DT"},{"acronym":"HD"},{"acronym":"TC"}]}"#,
+            )
+            .unwrap(),
+        ));
+        assert_eq!(header.mod_acronyms(), "DTHDTC");
     }
 }

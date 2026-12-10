@@ -33,6 +33,13 @@ impl Grade {
 }
 
 pub fn grade(header: &ReplayHeader) -> Grade {
+    if let Some(set) = header
+        .lazer
+        .as_deref()
+        .and_then(|info| Grade::from_rank(&info.rank))
+    {
+        return set;
+    }
     let [n300, n100, n50, misses] = [
         header.count_300,
         header.count_100,
@@ -87,6 +94,24 @@ mod tests {
             timestamp_ticks: 0,
             lazer: None,
         }
+    }
+
+    #[test]
+    fn a_lazer_play_keeps_the_grade_lazer_gave_it() {
+        let mut played = header([538, 53, 1, 0], 8 | 16 | 64);
+        assert_eq!(grade(&played), Grade::SH);
+        played.version = 30_000_016;
+        played.lazer = Some(Box::new(osu_formats::LazerScore {
+            rank: "A".to_owned(),
+            ..Default::default()
+        }));
+        assert_eq!(grade(&played), Grade::A);
+        played.lazer.as_mut().unwrap().rank = "F".to_owned();
+        assert_eq!(
+            grade(&played),
+            Grade::SH,
+            "an unknown grade falls back to the stable rules"
+        );
     }
 
     #[test]

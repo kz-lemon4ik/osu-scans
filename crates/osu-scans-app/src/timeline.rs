@@ -523,7 +523,7 @@ pub fn history<F: Formulas>(
                 }
             }),
             from_profile: first.online,
-            mods: replay.header.mods.acronyms(),
+            mods: replay.header.mod_acronyms(),
             details: Some(Box::new(FirstDetails {
                 artist: metadata
                     .map(|found| found.artist.clone())

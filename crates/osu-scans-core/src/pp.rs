@@ -96,6 +96,13 @@ pub fn accuracy(header: &ReplayHeader) -> f64 {
         header.count_miss,
     ]
     .map(u32::from);
+    if let Some(lazer) = header
+        .lazer
+        .as_deref()
+        .and_then(|info| info.accuracy(n300, n100, n50))
+    {
+        return lazer;
+    }
     let hits = n300 + n100 + n50 + misses;
     if hits == 0 {
         return 100.0;

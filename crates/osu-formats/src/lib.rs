@@ -6,7 +6,7 @@ mod reader;
 mod replay;
 
 pub use beatmap::BeatmapMetadata;
-pub use lazer::{LazerMod, LazerScore};
+pub use lazer::{LazerMod, LazerScore, Most};
 pub use mods::Mods;
 pub use osu_db::{DbBeatmap, DbError, OsuDb};
 pub use replay::{Outcome, ReplayError, ReplayHeader};
