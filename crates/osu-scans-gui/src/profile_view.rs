@@ -224,8 +224,10 @@ pub fn year_lane(rows: &[OnlineRow], year: &str, zone: &TimeZone) -> Option<Lane
         return None;
     }
     found.sort_by(|a, b| b.0.pp.total_cmp(&a.0.pp));
+    let milestone = u32::try_from(wanted).ok()?;
     Some(Lane {
-        milestone: u32::try_from(wanted).ok()?,
+        milestone,
+        low: milestone,
         plays: found
             .into_iter()
             .map(|(row, day)| MilestonePlay {

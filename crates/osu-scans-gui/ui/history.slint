@@ -66,15 +66,15 @@ component HistoryChart inherits Rectangle {
                 kind: 0;
                 text: "pp of that day";
             }
-            if root.plays-key == 1 && root.keys >= 2: ChartKey {
+            if root.plays-key == 1 && root.keys >= 2 + root.firsts-key + (State.chart-again.length > 0 ? 1 : 0): ChartKey {
                 kind: 1;
                 text: "plays a month";
             }
-            if root.firsts-key == 1 && root.keys >= 2 + root.plays-key: ChartKey {
+            if root.firsts-key == 1 && root.keys >= 2: ChartKey {
                 kind: 2;
                 text: State.history-first;
             }
-            if State.chart-again.length > 0 && root.keys >= 2 + root.plays-key + root.firsts-key: ChartKey {
+            if State.chart-again.length > 0 && root.keys >= 2 + root.firsts-key: ChartKey {
                 kind: 3;
                 text: "again";
             }
@@ -449,7 +449,7 @@ component MilestoneCard inherits Rectangle {
     if root.play.ring == 3: Text {
         x: 90px;
         height: parent.height;
-        text: "no play worth it today";
+        text: "nothing holds it today";
         color: T.k;
         font-size: T.text-body;
         font-weight: 600;
@@ -491,6 +491,12 @@ component MilestoneCard inherits Rectangle {
                 text: root.play.time;
                 color: T.arrow;
                 font-size: T.text-meta;
+            }
+            if root.play.ring == 1 || root.play.ring == 2: Text {
+                text: root.play.ring == 1 ? "again" : "today";
+                color: T.meta;
+                font-size: T.text-meta;
+                font-weight: 600;
             }
         }
         HorizontalLayout {
@@ -1196,15 +1202,15 @@ export component HistoryPanel inherits Rectangle {
                         if State.history-lanes.length > 0: VerticalLayout {
                             spacing: 0px;
                             Rectangle { height: 18px; }
-                            WindowLanes {
-                                lanes: State.history-lanes;
-                            }
-                            Rectangle { height: 14px; }
                             MilestonesLegend {
                                 first: State.history-first;
                                 text-size: T.text-meta;
                                 stacked: root.narrow;
                                 inset: root.narrow ? 0px : 84px;
+                            }
+                            Rectangle { height: 12px; }
+                            WindowLanes {
+                                lanes: State.history-lanes;
                             }
                         }
                     }
@@ -1313,10 +1319,6 @@ export component HistoryPanel inherits Rectangle {
                             if State.history-star-kinds.length > 1 || State.has-strict-stars || State.has-loved-stars || State.has-unranked-stars: Rectangle { height: 16px; }
                             StarChoices { }
                             Rectangle { height: 18px; }
-                            WindowLanes {
-                                lanes: State.history-star-lanes;
-                            }
-                            Rectangle { height: 12px; }
                             MilestonesLegend {
                                 first: State.history-first;
                                 again: false;
@@ -1324,6 +1326,10 @@ export component HistoryPanel inherits Rectangle {
                                 text-size: T.text-meta;
                                 stacked: root.narrow;
                                 inset: root.narrow ? 0px : 84px;
+                            }
+                            Rectangle { height: 12px; }
+                            WindowLanes {
+                                lanes: State.history-star-lanes;
                             }
                         }
                     }

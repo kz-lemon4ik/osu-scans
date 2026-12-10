@@ -64,9 +64,7 @@ component DetailLine inherits Rectangle {
     property <length> link-w: root.item.link != "" ? lprobe.preferred-width : 0px;
     property <string> replay-text: root.item.replay == 4 ? "replay" : root.item.replay == 3 ? "replay uploading" : "";
     property <length> rchip-w: root.replay-text != "" ? rprobe.preferred-width + 12px : 0px;
-    property <length> pchip-w: root.item.practice ? pprobe.preferred-width + 12px : 0px;
-    property <length> practice-part: root.pchip-w > 0px ? root.pchip-w + root.gap : 0px;
-    property <length> chip-part: (root.rchip-w > 0px ? root.rchip-w + root.gap : 0px) + root.practice-part;
+    property <length> chip-part: root.rchip-w > 0px ? root.rchip-w + root.gap : 0px;
     property <length> v-pref: min(ver.preferred-width, 260px);
     property <length> v-min: min(root.v-pref, 80px);
     property <length> m-pref: root.item.creator != "" ? map.preferred-width : 0px;
@@ -141,31 +139,8 @@ component DetailLine inherits Rectangle {
             root.copy();
         }
     }
-    if root.item.practice: Rectangle {
-        accessible-role: text;
-        accessible-label: "practice play";
-        x: root.end-x + root.gap;
-        y: 0px;
-        width: root.pchip-w;
-        height: 16px;
-        border-radius: 4px;
-        background: T.btn;
-        Text {
-            accessible-role: none;
-            text: "practice";
-            color: T.k2;
-            font-size: T.text-micro;
-            font-weight: 600;
-        }
-    }
-    pprobe := Text {
-        visible: false;
-        text: "practice";
-        font-size: T.text-micro;
-        font-weight: 600;
-    }
     if root.show-link: Rectangle {
-        x: root.end-x + root.gap + root.practice-part;
+        x: root.end-x + root.gap;
         width: root.link-w;
         height: root.height;
         bid := Text {
@@ -204,7 +179,7 @@ component DetailLine inherits Rectangle {
         font-weight: 600;
     }
     if root.replay-text != "": Rectangle {
-        x: root.end-x + root.gap + root.practice-part + root.link-part;
+        x: root.end-x + root.gap + root.link-part;
         y: 0px;
         width: root.rchip-w;
         height: 16px;

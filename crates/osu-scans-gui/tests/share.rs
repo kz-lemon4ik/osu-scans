@@ -201,15 +201,15 @@ fn the_milestones_picture_shows_each_play_in_its_cover_inside_a_thin_frame() {
             .zip(wanted)
             .all(|(value, wanted)| value.abs_diff(wanted) <= 6)
     };
-    let middle = drawn.get_pixel(276, 896).0;
+    let middle = drawn.get_pixel(276, 960).0;
     assert!(near(middle, [170, 85, 43]), "{middle:?}");
     for x in 221..223 {
-        let frame = drawn.get_pixel(x, 896).0;
+        let frame = drawn.get_pixel(x, 960).0;
         assert!(near(frame, [0xa2, 0x8a, 0xea]), "{x}: {frame:?}");
     }
-    let inside = drawn.get_pixel(225, 896).0;
+    let inside = drawn.get_pixel(225, 960).0;
     assert!(near(inside, [170, 85, 43]), "{inside:?}");
-    let corner = drawn.get_pixel(223, 843).0;
+    let corner = drawn.get_pixel(223, 907).0;
     assert!(
         !near(corner, [170, 85, 43]) && !near(corner, [0xa2, 0x8a, 0xea]),
         "{corner:?}"
@@ -435,8 +435,8 @@ fn render_all_writes_three_pngs_of_the_right_size() {
     let written = render_with(&empty, &options, &caches, &mut Offline)
         .unwrap()
         .paths;
-    assert_eq!(written.len(), 1);
-    assert_eq!(size(&written[0]), (1960, 2 * (150 + 64)));
+    assert!(written.is_empty(), "{written:?}");
+    assert!(!empty.join(LOST_FILE).exists());
     assert!(!empty.join(POTENTIAL_FILE).exists());
     assert!(!empty.join(BADGE_FILE).exists());
 
@@ -466,7 +466,7 @@ fn render_all_writes_three_pngs_of_the_right_size() {
             stars: Default::default(),
         };
         let images = render_images(&shape, &wide, &Prepared::default(), &TimeZone::UTC).unwrap();
-        assert_eq!(images.len(), 3);
+        assert_eq!(images.len(), if shape.lost_total == 0 { 1 } else { 3 });
         for image in &images {
             for (x, y) in corners(image) {
                 let alpha = image.rgba[(y * image.width as usize + x) * 4 + 3];

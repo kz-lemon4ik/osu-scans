@@ -340,7 +340,7 @@ pub fn view(timeline: &SavedTimeline, zone: &TimeZone) -> Option<TimelineView> {
         Kpi {
             label: "pp now".to_owned(),
             value: shown.now,
-            note: String::new(),
+            note: "By today's formula, counted from your replays and your osu! profile; the pp on the profile itself can differ a little".to_owned(),
             tone: 0,
         },
     ];
@@ -785,7 +785,7 @@ mod tests {
         );
         assert_eq!(shown.kpis[3].value, "\u{2212}200");
         let tips: Vec<bool> = shown.kpis.iter().map(|kpi| !kpi.note.is_empty()).collect();
-        assert_eq!(tips, [false, false, true, false, false]);
+        assert_eq!(tips, [false, false, true, false, true]);
         assert_eq!(shown.rework_title, "Reworks took 200 pp from you");
         assert_eq!(
             shown.rework_bars.len(),

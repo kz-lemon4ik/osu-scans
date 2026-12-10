@@ -5567,7 +5567,9 @@ mod tests {
         let shown = |label: &str| {
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&window, label).count()
         };
-        for label in ["lost", "reworks", "earned", "1,280", "Pictures", "My page"] {
+        for label in [
+            "pp lost", "reworks", "earned", "1,280", "Pictures", "My page",
+        ] {
             assert_eq!(shown(label), 1, "{label}");
         }
         for label in [
@@ -5594,7 +5596,7 @@ mod tests {
         .next()
         .unwrap();
         let end = card.absolute_position().x + card.size().width;
-        let order = ["earned", "reworks", "lost"].map(place);
+        let order = ["earned", "reworks", "pp lost"].map(place);
         for two in order.windows(2) {
             assert!(two[0].0.x + two[0].1.width < two[1].0.x);
             assert!((two[0].0.y - two[1].0.y).abs() < 1.0);
@@ -6508,7 +6510,7 @@ mod tests {
         session.show_scan(0, None, &scan);
         assert!(state.get_has_extras());
         assert_eq!(state.get_tile_unranked(), "+300");
-        assert_eq!(state.get_summary_unranked(), "300");
+        assert_eq!(state.get_summary_unranked(), "+300.0");
         state.invoke_set_tab(2);
         assert_eq!(state.get_tab(), 2);
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 1);
@@ -6548,7 +6550,7 @@ mod tests {
         );
         assert_eq!(session.table.borrow().rows(Tab::UnrankedTop).len(), 2);
         assert_eq!(state.get_tile_unranked(), "+300");
-        assert_eq!(state.get_summary_unranked(), "300");
+        assert_eq!(state.get_summary_unranked(), "+300.0");
         for tab in [2, 3] {
             state.invoke_set_tab(tab);
             for source in [2, 3, 4] {

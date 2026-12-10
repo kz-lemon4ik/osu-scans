@@ -108,7 +108,49 @@ pub fn with_classic(mut mods: Vec<String>, mark: i32) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lane {
     pub milestone: u32,
+    pub low: u32,
     pub plays: Vec<MilestonePlay>,
+}
+
+impl Lane {
+    pub fn label(&self, label: &dyn Fn(u32) -> String) -> String {
+        if self.low == self.milestone {
+            label(self.milestone)
+        } else {
+            format!("{}\n\u{2013}\n{}", label(self.low), label(self.milestone))
+        }
+    }
+}
+
+fn same_cards(a: &[MilestonePlay], b: &[MilestonePlay]) -> bool {
+    let key = |play: &MilestonePlay| {
+        (
+            play.ring,
+            play.cover.clone(),
+            play.title.clone(),
+            play.version.clone(),
+            play.day.clone(),
+            play.time.clone(),
+            play.then.clone(),
+            play.now.clone(),
+            play.below,
+            play.mods.clone(),
+            (play.beatmap_id, play.note.clone(), play.lazer),
+            (play.loved, play.overweighted, play.unranked, play.fair),
+        )
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| key(a) == key(b))
+}
+
+fn merged(lanes: Vec<Lane>) -> Vec<Lane> {
+    let mut merged: Vec<Lane> = Vec::new();
+    for lane in lanes {
+        match merged.last_mut() {
+            Some(last) if same_cards(&last.plays, &lane.plays) => last.low = lane.milestone,
+            _ => merged.push(lane),
+        }
+    }
+    merged
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -556,58 +598,63 @@ pub fn lanes_of(
         .chain(firsts_now)
         .map(|first| first.milestone)
         .collect();
-    milestones
-        .into_iter()
-        .rev()
-        .map(|milestone| {
-            let mut again: Vec<&SavedFirst> = reached(regains, milestone).collect();
-            again.sort_by_key(|first| first.time);
-            let mut plays: Vec<(&SavedFirst, Ring)> = reached(firsts_then, milestone)
-                .take(1)
-                .map(|first| (first, Ring::First))
-                .chain(again.into_iter().map(|first| (first, Ring::Again)))
-                .collect();
-            let fair = plays
-                .first()
-                .filter(|(_, ring)| *ring == Ring::First)
-                .and_then(|(first, _)| fair(first));
-            let fair = fair.map(|fair| {
-                let known = plays.iter().position(|(play, _)| same_play(play, fair));
-                known.unwrap_or_else(|| {
-                    let place = plays
-                        .iter()
-                        .skip(1)
-                        .take_while(|(play, _)| play.time <= fair.time)
-                        .count()
-                        + 1;
-                    plays.insert(place, (fair, Ring::First));
-                    place
-                })
-            });
-            let today = reached(firsts_now, milestone).next();
-            if let Some(today) = today {
-                match plays.iter().rposition(|(play, _)| same_play(play, today)) {
-                    Some(index) if plays[index].1 != Ring::First => plays[index].1 = Ring::Today,
-                    Some(_) => {}
-                    None => plays.push((today, Ring::Today)),
+    merged(
+        milestones
+            .into_iter()
+            .rev()
+            .map(|milestone| {
+                let mut again: Vec<&SavedFirst> = reached(regains, milestone).collect();
+                again.sort_by_key(|first| first.time);
+                let mut plays: Vec<(&SavedFirst, Ring)> = reached(firsts_then, milestone)
+                    .take(1)
+                    .map(|first| (first, Ring::First))
+                    .chain(again.into_iter().map(|first| (first, Ring::Again)))
+                    .collect();
+                let fair = plays
+                    .first()
+                    .filter(|(_, ring)| *ring == Ring::First)
+                    .and_then(|(first, _)| fair(first));
+                let fair = fair.map(|fair| {
+                    let known = plays.iter().position(|(play, _)| same_play(play, fair));
+                    known.unwrap_or_else(|| {
+                        let place = plays
+                            .iter()
+                            .skip(1)
+                            .take_while(|(play, _)| play.time <= fair.time)
+                            .count()
+                            + 1;
+                        plays.insert(place, (fair, Ring::First));
+                        place
+                    })
+                });
+                let today = reached(firsts_now, milestone).next();
+                if let Some(today) = today {
+                    match plays.iter().rposition(|(play, _)| same_play(play, today)) {
+                        Some(index) if plays[index].1 != Ring::First => {
+                            plays[index].1 = Ring::Today
+                        }
+                        Some(_) => {}
+                        None => plays.push((today, Ring::Today)),
+                    }
                 }
-            }
-            let mut cards: Vec<MilestonePlay> = plays
-                .into_iter()
-                .map(|(play, ring)| card(play, ring, milestone, (scale, systems, mixed), zone))
-                .collect();
-            if let Some(index) = fair {
-                cards[index].fair = true;
-            }
-            if today.is_none() {
-                cards.push(MilestonePlay::default());
-            }
-            Lane {
-                milestone,
-                plays: cards,
-            }
-        })
-        .collect()
+                let mut cards: Vec<MilestonePlay> = plays
+                    .into_iter()
+                    .map(|(play, ring)| card(play, ring, milestone, (scale, systems, mixed), zone))
+                    .collect();
+                if let Some(index) = fair {
+                    cards[index].fair = true;
+                }
+                if today.is_none() {
+                    cards.push(MilestonePlay::default());
+                }
+                Lane {
+                    milestone,
+                    low: milestone,
+                    plays: cards,
+                }
+            })
+            .collect(),
+    )
 }
 
 struct Taken<'a> {
@@ -1274,6 +1321,29 @@ mod tests {
         assert!(!lane_of(first.clone(), &[], &[]).plays[0].unranked);
         first.details.as_mut().unwrap().unranked = true;
         assert!(lane_of(first, &[], &[]).plays[0].unranked);
+    }
+
+    #[test]
+    fn milestones_in_a_row_held_by_the_same_play_share_one_lane() {
+        let firsts = [
+            play(1, 600, JAN_2017, 1_024.0, 943.0),
+            play(1, 700, JAN_2017, 1_024.0, 943.0),
+            play(1, 800, JAN_2017, 1_024.0, 943.0),
+            play(2, 900, JAN_2017 + 86_400, 1_100.0, 990.0),
+        ];
+        let lanes = super::lanes_of(
+            &firsts,
+            &[],
+            &[],
+            (super::Scale::Pp, &[], false),
+            &TimeZone::UTC,
+        );
+        let labels: Vec<String> = lanes
+            .iter()
+            .map(|lane| lane.label(&|value| value.to_string()))
+            .collect();
+        assert_eq!(labels, ["900", "600\n\u{2013}\n800"]);
+        assert_eq!(lanes[1].plays.len(), 2);
     }
 
     #[test]

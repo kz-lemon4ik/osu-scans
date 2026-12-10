@@ -346,38 +346,43 @@ pub fn render_images(
     let day = when_day(scan.made_at, zone);
     let mut images = Vec::new();
 
-    let rows = lost_rows(scan, options);
-    let lost = ShareLost::new()?;
-    lost.set_avatar(avatar(&prepared.header_avatar));
-    lost.set_art(share_art(&art));
-    lost.set_mods_width(mods_width(&rows));
-    lost.set_rows(items(&rows, prepared, &art));
-    lost.set_empty_text(lost_empty_text(scan).replace(". ", ".\n").into());
-    lost.set_backdrop(wide_backdrop(lost.get_image_height()));
-    lost.set_backdrop_height(backdrop_height(lost.get_image_height()));
-    lost.set_nick(SharedString::from(scan.player_name.as_str()));
-    lost.set_subtitle(subtitle(scan, options).into());
-    lost.set_date(day.as_str().into());
-    images.push(draw(&lost, 980.0, lost.get_image_height(), LOST_FILE)?);
+    let lost_any = scan.lost_total > 0;
+    if lost_any {
+        let rows = lost_rows(scan, options);
+        let lost = ShareLost::new()?;
+        lost.set_avatar(avatar(&prepared.header_avatar));
+        lost.set_art(share_art(&art));
+        lost.set_mods_width(mods_width(&rows));
+        lost.set_rows(items(&rows, prepared, &art));
+        lost.set_empty_text(lost_empty_text(scan).replace(". ", ".\n").into());
+        lost.set_backdrop(wide_backdrop(lost.get_image_height()));
+        lost.set_backdrop_height(backdrop_height(lost.get_image_height()));
+        lost.set_nick(SharedString::from(scan.player_name.as_str()));
+        lost.set_subtitle(subtitle(scan, options).into());
+        lost.set_date(day.as_str().into());
+        images.push(draw(&lost, 980.0, lost.get_image_height(), LOST_FILE)?);
+    }
 
     if let Some(potential) = &scan.potential {
-        let top = top_picture(
-            &potential_rows(scan, options),
-            &stats(potential),
-            TopWords {
-                title: "Potential Top",
-                subtitle: "if peppy had kept my best plays",
-                gain: "Now \u{2192} with lost plays",
-                count: "Lost plays in your top",
-            },
-            Header {
-                nick: &scan.player_name,
-                day: &day,
-                prepared,
-                art: &art,
-            },
-        )?;
-        images.push(draw(&top, 980.0, top.get_image_height(), POTENTIAL_FILE)?);
+        if lost_any {
+            let top = top_picture(
+                &potential_rows(scan, options),
+                &stats(potential),
+                TopWords {
+                    title: "Potential Top",
+                    subtitle: "if peppy had kept my best plays",
+                    gain: "Now \u{2192} with lost plays",
+                    count: "Lost plays in my top",
+                },
+                Header {
+                    nick: &scan.player_name,
+                    day: &day,
+                    prepared,
+                    art: &art,
+                },
+            )?;
+            images.push(draw(&top, 980.0, top.get_image_height(), POTENTIAL_FILE)?);
+        }
         if let Some(picture) = unranked_picture(scan, options) {
             let top = top_picture(
                 &picture.rows,
@@ -386,7 +391,7 @@ pub fn render_images(
                     title: "Unranked PP",
                     subtitle: &picture.subtitle,
                     gain: "Now \u{2192} with these plays",
-                    count: "New in your top",
+                    count: "New in my top",
                 },
                 Header {
                     nick: &scan.player_name,
@@ -578,7 +583,7 @@ pub fn lane_items(
         lanes
             .iter()
             .map(|lane| ShareMilestoneLane {
-                pp: label(lane.milestone).into(),
+                pp: lane.label(label).into(),
                 lines: i32::try_from(lane.lines()).unwrap_or_default(),
                 plays: ModelRc::new(VecModel::from(
                     lane.plays

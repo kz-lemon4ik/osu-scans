@@ -645,13 +645,13 @@ export component ShareBadge inherits Window {
                 if root.earned != "" && root.lost != "": NumbersLine { }
                 if root.unranked != "": BadgeStat {
                     value: root.unranked;
-                    label: "unranked";
+                    label: "pp with Loved";
                     tone: T.acc;
                     small: true;
                 }
                 if root.lost != "": BadgeStat {
                     value: root.lost;
-                    label: "lost";
+                    label: "pp lost";
                     tone: T.acc;
                     small: root.unranked != "";
                 }
@@ -781,7 +781,7 @@ export component MilestonePlayView inherits Rectangle {
         x: 76px;
         y: 0;
         height: parent.height;
-        text: "no play worth it today";
+        text: "nothing holds it today";
         color: T.k;
         font-size: 12.5px;
         font-weight: 600;
@@ -823,6 +823,12 @@ export component MilestonePlayView inherits Rectangle {
                 text: root.play.time;
                 color: T.arrow;
                 font-size: 11px;
+            }
+            if root.play.ring == 1 || root.play.ring == 2: Text {
+                text: root.play.ring == 1 ? "again" : "today";
+                color: T.meta;
+                font-size: 11px;
+                font-weight: 600;
             }
         }
         HorizontalLayout {
@@ -1241,6 +1247,9 @@ export component ShareMilestones inherits Window {
             }
             VerticalLayout {
                 spacing: 12px;
+                MilestonesLegend {
+                    first: root.first;
+                }
                 VerticalLayout {
                     spacing: 10px;
                     for lane in root.lanes: HorizontalLayout {
@@ -1270,9 +1279,6 @@ export component ShareMilestones inherits Window {
                             }
                         }
                     }
-                }
-                MilestonesLegend {
-                    first: root.first;
                 }
             }
             ShareFooter {
@@ -1567,6 +1573,11 @@ export component ShareStars inherits Window {
             }
             VerticalLayout {
                 spacing: 12px;
+                MilestonesLegend {
+                    first: root.first;
+                    again: false;
+                    formula-of: "stars";
+                }
                 for section in root.sections: VerticalLayout {
                     spacing: 10px;
                     padding-bottom: 6px;
@@ -1605,11 +1616,6 @@ export component ShareStars inherits Window {
                             }
                         }
                     }
-                }
-                MilestonesLegend {
-                    first: root.first;
-                    again: false;
-                    formula-of: "stars";
                 }
             }
             ShareFooter {

@@ -97,7 +97,7 @@ impl Source {
             ),
             Source::Lost => (
                 "What does Lost change?",
-                "On some maps osu! kept another play of yours, the one with the higher score. Ticked, your best play counts there instead, and the Potential Top also takes your lost plays on ranked maps.",
+                "Count your lost plays instead of the plays osu! kept on their maps. In the Potential Top, your lost plays on ranked maps count too.",
             ),
             _ => ("", ""),
         }

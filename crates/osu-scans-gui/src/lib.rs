@@ -1175,33 +1175,27 @@ mod tests {
     }
 
     #[test]
-    fn the_next_feature_waits_as_a_locked_tile_after_the_open_ones() {
+    fn the_next_feature_is_one_quiet_line_under_the_open_tiles() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();
         state.set_has_results(true);
         settle();
-        let order: Vec<f32> = ["Milestones", "Unranked PP", "Lost scores", "Restore maps"]
+        let found = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("no {label}"))
+        };
+        let order: Vec<f32> = ["Milestones", "Unranked PP", "Lost scores"]
             .iter()
-            .map(|label| {
-                ElementHandle::find_by_accessible_label(&window, label)
-                    .next()
-                    .unwrap_or_else(|| panic!("no {label} tile"))
-                    .absolute_position()
-                    .x
-            })
+            .map(|label| found(label).absolute_position().x)
             .collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
         assert_eq!(
-            ElementHandle::find_by_accessible_label(&window, "soon").count(),
-            1
+            ElementHandle::find_by_accessible_label(&window, "Restore maps").count(),
+            0
         );
-        ElementHandle::find_by_accessible_label(&window, "Restore maps")
-            .next()
-            .unwrap()
-            .invoke_accessible_default_action();
-        settle();
-        assert_eq!(state.get_feature(), 1);
-        assert!(!state.get_show_results());
+        let line = found("Restore maps comes in 7.27.2");
+        assert!(line.absolute_position().y > found("Lost scores").absolute_position().y);
     }
 
     #[test]
@@ -1752,7 +1746,7 @@ mod tests {
                 );
             }
             let keys = found("Use your own API keys");
-            let note = found("Anonymous mode");
+            let note = found("Private: nothing is published");
             assert!(agree.1 < keys.0 && keys.1 <= note.0, "{keys:?} {note:?}");
             let line = ElementHandle::find_by_element_id(&window, "Connect::line")
                 .next()
@@ -1888,7 +1882,7 @@ mod tests {
         let card = ElementHandle::find_by_element_type_name(&window, "AccountCard")
             .next()
             .unwrap();
-        let places: Vec<(f32, f32)> = ["earned", "reworks", "unranked", "lost"]
+        let places: Vec<(f32, f32)> = ["earned", "reworks", "pp with Loved", "pp lost"]
             .iter()
             .map(|label| {
                 let found = card
@@ -1926,7 +1920,7 @@ mod tests {
         state.set_has_results(true);
         settle();
         assert_eq!((shown("#14,856"), shown("8,557 pp")), (0, 0));
-        assert_eq!((shown("lost"), shown("lost pp")), (1, 0));
+        assert_eq!((shown("pp lost"), shown("lost pp")), (1, 0));
     }
 
     #[test]
@@ -2035,7 +2029,7 @@ mod tests {
         let line = || ElementHandle::find_by_element_type_name(&badge, "NumbersLine");
         let x = line().next().unwrap().absolute_position().x;
         let [earned, reworks, unranked, lost] =
-            ["earned", "reworks", "unranked", "lost"].map(place);
+            ["earned", "reworks", "pp with Loved", "pp lost"].map(place);
         assert!(earned.1 < reworks.0 && reworks.1 < x);
         assert!(x < unranked.0 && unranked.1 < lost.0);
         badge.set_earned("".into());
@@ -2064,7 +2058,7 @@ mod tests {
         let line = || ElementHandle::find_by_element_type_name(&window, "NumbersLine");
         let x = line().next().unwrap().absolute_position().x;
         assert!(left("earned") < left("reworks") && left("reworks") < x);
-        assert!(x < left("unranked") && left("unranked") < left("lost"));
+        assert!(x < left("pp with Loved") && left("pp with Loved") < left("pp lost"));
         let value = find("9,083");
         window
             .window()
@@ -2883,7 +2877,7 @@ mod tests {
     }
 
     #[test]
-    fn a_practice_row_says_practice_next_to_its_date() {
+    fn a_practice_row_is_marked_once_by_its_status_mark() {
         i_slint_backend_testing::init_no_event_loop();
         let mut practice = score_row("Drill", "practice", &[], "3 September 2024", "3 Sep 2024");
         practice.practice = true;
@@ -2891,13 +2885,10 @@ mod tests {
             1440.0,
             vec![practice, score_row("Song", "Insane", &[], "", "")],
         );
-        let marks: Vec<_> =
-            ElementHandle::find_by_accessible_label(&window, "practice play").collect();
-        assert_eq!(marks.len(), 1);
-        let date = ElementHandle::find_by_accessible_label(&window, "3 Sep 2024")
-            .next()
-            .unwrap();
-        assert!(marks[0].absolute_position().x > date.absolute_position().x);
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "practice play").count(),
+            0
+        );
     }
 
     #[test]
@@ -3179,7 +3170,7 @@ mod tests {
                 ..Default::default()
             }]));
         settle();
-        assert_eq!(shown(&lanes, "no play worth it today"), 1);
+        assert_eq!(shown(&lanes, "nothing holds it today"), 1);
     }
 
     #[test]

@@ -185,7 +185,7 @@ component Connect inherits HorizontalLayout {
                 Rectangle { height: 6px; }
                 Text {
                     height: 15px;
-                    text: "Anonymous mode";
+                    text: "Private: nothing is published";
                     color: T.k;
                     font-size: T.text-small;
                     horizontal-alignment: center;
@@ -378,13 +378,15 @@ component Profile inherits HorizontalLayout {
             if State.summary-earned != "" && State.summary-lost != "": NumbersLine { }
             if State.summary-unranked != "": SummaryStat {
                 value: State.summary-unranked;
-                label: "unranked";
+                label: "pp with Loved";
                 tone: T.acc;
+                tip: State.unranked-tip;
             }
             if State.summary-lost != "": SummaryStat {
                 value: State.summary-lost;
-                label: "lost";
+                label: "pp lost";
                 tone: T.acc;
+                tip: State.lost-tip;
             }
         }
         HorizontalLayout {

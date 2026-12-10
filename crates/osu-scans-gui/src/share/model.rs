@@ -302,17 +302,23 @@ pub struct PlayerSummary {
     pub unranked: String,
 }
 
-pub fn loved_gain(scan: &SavedScan) -> String {
-    let Some(top) = scan.potential.as_ref().filter(|top| !top.extras.is_empty()) else {
-        return String::new();
-    };
+fn loved_gain_pp(scan: &SavedScan) -> Option<f64> {
+    let top = scan
+        .potential
+        .as_ref()
+        .filter(|top| !top.extras.is_empty())?;
     let sources = Sources {
         loved: true,
         ..Sources::default()
     };
-    let gain = combined(top, &scan.lost, sources).pp - top.current_pp;
-    let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
-    format!("{sign}{}", thousands(gain.abs()))
+    Some(combined(top, &scan.lost, sources).pp - top.current_pp)
+}
+
+pub fn loved_gain(scan: &SavedScan) -> String {
+    loved_gain_pp(scan).map_or_else(String::new, |gain| {
+        let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
+        format!("{sign}{}", thousands(gain.abs()))
+    })
 }
 
 fn lost_pp(gain: f64) -> String {
@@ -348,7 +354,10 @@ pub fn player_summary(scan: &SavedScan) -> PlayerSummary {
                 stats.reworks_tone
             }),
         earned: stats.map_or_else(String::new, |stats| stats.earned),
-        unranked: loved_gain(scan).trim_start_matches('+').to_owned(),
+        unranked: loved_gain_pp(scan).map_or_else(String::new, |gain| {
+            let sign = if gain < 0.0 { "\u{2212}" } else { "+" };
+            format!("{sign}{}", tenths(gain))
+        }),
     }
 }
 
@@ -895,7 +904,7 @@ mod tests {
         let mut top = potential(Vec::new(), Some(1));
         top.extras = vec![loved, practice];
         let shown = super::player_summary(&scan(Vec::new(), Some(top)));
-        assert_eq!(shown.unranked, "230");
+        assert_eq!(shown.unranked, "+230.4");
         let plain = super::player_summary(&scan(Vec::new(), Some(potential(Vec::new(), Some(1)))));
         assert_eq!(plain.unranked, "");
     }

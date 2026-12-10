@@ -106,7 +106,7 @@ thread_local! {
 
 pub fn play_mark(status: Option<MapStatus>, extra: Option<Extra>) -> (i32, &'static str) {
     if extra == Some(Extra::Practice) {
-        (4, "Practice")
+        (4, "Practice map: not on osu!")
     } else {
         status_mark(status)
     }
@@ -1180,12 +1180,12 @@ mod tests {
         assert!(shown.practice);
         assert_eq!(
             (shown.status_icon, shown.status_tip.as_str()),
-            (4, "Practice")
+            (4, "Practice map: not on osu!")
         );
         let sheet = score_info(&item);
         assert_eq!(
             (sheet.status_icon, sheet.status_tip.as_str()),
-            (4, "Practice")
+            (4, "Practice map: not on osu!")
         );
         assert!(shown.pp_tip.is_empty());
         item.extra = Some(Extra::Unranked);
