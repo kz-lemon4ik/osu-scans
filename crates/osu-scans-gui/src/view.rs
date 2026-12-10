@@ -117,11 +117,11 @@ pub fn status_mark(status: Option<MapStatus>) -> (i32, &'static str) {
         Some(MapStatus::Ranked) => (1, "Ranked"),
         Some(MapStatus::Approved) => (1, "Approved"),
         Some(MapStatus::Loved) => (2, "Loved"),
-        Some(MapStatus::Qualified) => (0, "Qualified"),
+        Some(MapStatus::Qualified) => (1, "Qualified"),
         Some(MapStatus::Pending) => (0, "Pending"),
         Some(MapStatus::Wip) => (0, "Work in progress"),
         Some(MapStatus::Graveyard) => (0, "Graveyard"),
-        Some(MapStatus::Unknown) | None => (0, "Unknown status"),
+        Some(MapStatus::Unknown) | None => (0, "This version of the map is not on osu!"),
     }
 }
 
@@ -959,8 +959,13 @@ mod tests {
         assert_eq!(status_mark(Some(MapStatus::Ranked)), (1, "Ranked"));
         assert_eq!(status_mark(Some(MapStatus::Approved)), (1, "Approved"));
         assert_eq!(status_mark(Some(MapStatus::Loved)), (2, "Loved"));
+        assert_eq!(status_mark(Some(MapStatus::Qualified)), (1, "Qualified"));
         assert_eq!(status_mark(Some(MapStatus::Graveyard)), (0, "Graveyard"));
-        assert_eq!(status_mark(None), (0, "Unknown status"));
+        assert_eq!(status_mark(Some(MapStatus::Wip)), (0, "Work in progress"));
+        assert_eq!(
+            status_mark(None),
+            (0, "This version of the map is not on osu!")
+        );
         let lost_ranked = LostRow {
             status: MapStatus::Ranked,
             ..lost_row()
