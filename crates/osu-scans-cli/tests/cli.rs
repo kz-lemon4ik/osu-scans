@@ -118,6 +118,23 @@ fn a_saved_session_picks_the_shared_server() {
 }
 
 #[test]
+fn a_failed_player_lookup_says_why_and_stops_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    save_session(home.path(), "http://127.0.0.1:9");
+    let output = potential(home.path(), &[]);
+    let log = text(&output.stderr);
+    assert!(!output.status.success());
+    let last = log
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    assert!(last.contains("could not look the player p up"), "{log}");
+    assert!(last.contains("cannot reach the osu!Scans server"), "{log}");
+    assert!(!log.contains("needs the player's profile"), "{log}");
+}
+
+#[test]
 fn a_session_from_another_server_is_not_sent() {
     let home = tempfile::tempdir().unwrap();
     save_session(home.path(), "https://elsewhere.test");

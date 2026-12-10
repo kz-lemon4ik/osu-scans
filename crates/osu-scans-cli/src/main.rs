@@ -499,6 +499,7 @@ fn show_potential(
     let mut api = api.with_context(|| format!("the potential top needs the osu! API: {hint}"))?;
     let mut from = pipeline_source(source, maps);
     from.map_table = table_for(source, events);
+    from.stop_on_lookup_error = true;
     let mut read = pipeline::read(
         &from,
         Some(api.as_mut() as &mut dyn Api),
@@ -616,6 +617,7 @@ fn submit(
     let mut api = api.with_context(|| format!("sending a scan needs the osu! API: {hint}"))?;
     let mut from = pipeline_source(source, None);
     from.map_table = table_for(source, events);
+    from.stop_on_lookup_error = true;
     let mut read = pipeline::read(
         &from,
         Some(api.as_mut() as &mut dyn Api),
