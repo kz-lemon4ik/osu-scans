@@ -1,0 +1,221 @@
+import { T } from "theme.slint";
+import { State } from "state.slint";
+import { HoverBox, GhostIconButton, KeyFocus } from "widgets.slint";
+
+export component ClientLogo inherits Rectangle {
+    in property <int> kind;
+    in property <length> size: 20px;
+    width: root.size;
+    height: root.size;
+    if root.kind == 1: Image {
+        width: root.size;
+        height: root.size;
+        source: @image-url("../assets/logo-stable.svg");
+        image-fit: contain;
+    }
+    if root.kind == 2: Image {
+        width: root.size;
+        height: root.size;
+        source: @image-url("../assets/logo-lazer.svg");
+        image-fit: contain;
+    }
+}
+
+export component FolderRow inherits HoverBox {
+    in property <int> kind;
+    in property <string> path;
+    property <string> client: root.kind == 1 ? "osu!stable" : "osu!lazer";
+    height: 44px;
+    border-radius: 8px;
+    background: T.field;
+    label: "Choose the " + root.client + " folder";
+    cursor: State.busy ? MouseCursor.default : MouseCursor.pointer;
+    enabled: !State.busy;
+    clicked => {
+        if (!State.busy) {
+            State.pick-folder-of(root.kind);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            ClientLogo {
+                kind: root.kind;
+                size: 22px;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+            text: root.path != "" ? root.path : "Choose the " + root.client + " folder";
+            color: root.path != "" ? T.ftext : T.logts;
+            font-size: T.text-body;
+            font-italic: true;
+        }
+        VerticalLayout {
+            alignment: center;
+            GhostIconButton {
+                icon: @image-url("../assets/i-folder.svg");
+                tip: "Choose the " + root.client + " folder";
+                enabled: !State.busy;
+                clicked => {
+                    State.pick-folder-of(root.kind);
+                }
+            }
+        }
+    }
+}
+
+component ClientCard inherits Rectangle {
+    in property <int> client;
+    in property <string> title;
+    in property <string> detail;
+    callback picked();
+    border-radius: 12px;
+    border-width: 2px;
+    border-color: ta.has-hover ? T.acc : T.togb;
+    background: ta.pressed ? #00000033 : ta.has-hover ? #ffffff0d : T.field;
+    animate border-color, background { duration: 150ms; easing: ease-out; }
+    min-height: 196px;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            height: 84px;
+            if root.client != 3: ClientLogo {
+                kind: root.client;
+                size: 84px;
+            }
+            if root.client == 3: HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    ClientLogo {
+                        kind: 1;
+                        size: 60px;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ClientLogo {
+                        kind: 2;
+                        size: 60px;
+                    }
+                }
+            }
+        }
+        Text {
+            text: root.title;
+            color: #ffffff;
+            font-size: T.text-heading;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.detail;
+            color: T.k2;
+            font-size: T.text-small;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    KeyFocus {
+        radius: root.border-radius;
+        press => {
+            root.picked();
+        }
+    }
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.title;
+        mouse-cursor: pointer;
+        accessible-action-default => {
+            root.picked();
+        }
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
+export component ClientSheet inherits Rectangle {
+    property <float> shown;
+    animate shown {
+        duration: 180ms;
+        easing: ease-out;
+    }
+    init => {
+        self.shown = 1;
+    }
+    background: #000000.with-alpha(0.69 * root.shown);
+    TouchArea { }
+    Rectangle {
+        opacity: root.shown;
+        y: (parent.height - self.height) / 2 + (1 - root.shown) * 12px;
+        width: min(640px, parent.width - 40px);
+        height: card.preferred-height;
+        border-radius: 14px;
+        background: T.card;
+        border-width: 2px;
+        border-color: T.togb;
+        TouchArea { }
+        card := VerticalLayout {
+            padding: 24px;
+            spacing: 18px;
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Which osu! do you play?";
+                    color: #ffffff;
+                    font-size: T.text-panel;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "The scan reads the replays of the osu! you choose. You can change it later above the folders.";
+                    color: T.k2;
+                    font-size: T.text-body;
+                    wrap: word-wrap;
+                }
+            }
+            choices := HorizontalLayout {
+                spacing: 12px;
+                property <length> card-width: (self.width - 24px) / 3;
+                ClientCard {
+                    width: choices.card-width;
+                    client: 1;
+                    title: "osu!stable";
+                    detail: "the replays in Data\\r of the osu! folder";
+                    picked => {
+                        State.choose-client(1);
+                    }
+                }
+                ClientCard {
+                    width: choices.card-width;
+                    client: 2;
+                    title: "osu!lazer";
+                    detail: "the replays in the osu!lazer data folder";
+                    picked => {
+                        State.choose-client(2);
+                    }
+                }
+                ClientCard {
+                    width: choices.card-width;
+                    client: 3;
+                    title: "Both";
+                    detail: "one history from both folders";
+                    picked => {
+                        State.choose-client(3);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -192,6 +192,7 @@ fn job(root: &Path) -> Job {
     Job {
         source: Source {
             osu_dir: Some(osu.clone()),
+            stable: true,
             lazer: LazerFolder::Off,
             player: Some("Lemon".into()),
             songs_dir: Some(osu.join("Songs")),

@@ -2,9 +2,10 @@ use osu_scans_app::ago::ago;
 use osu_scans_app::combined::{Sources, combined};
 use osu_scans_app::history::SavedScan;
 use osu_scans_app::pipeline::PotentialResult;
-use osu_scans_app::rows::{mod_acronyms, thousands};
+use osu_scans_app::rows::{PotentialRow, mod_acronyms, thousands};
 use osu_scans_core::grade::Grade;
 
+use crate::share::milestones::{lazer_mark, with_classic};
 use crate::share::rasters::CoverKey;
 use crate::share::stars::StarChoice;
 use crate::table::tenths;
@@ -124,10 +125,11 @@ pub fn potential_rows(scan: &SavedScan, options: &ShareOptions) -> Vec<ShareRow>
         _ => options.count,
     }
     .min(MAX_IMAGE_ROWS);
-    potential
-        .rows
+    let listed = &potential.rows[..shown.min(potential.rows.len())];
+    let mixed = listed.iter().any(|row| row.lazer);
+    let mark = |row: &PotentialRow| lazer_mark(row.lazer, row.unix_time, mixed);
+    listed
         .iter()
-        .take(shown)
         .map(|row| ShareRow {
             place: row.place.to_string(),
             cover: row.beatmapset_id.map(CoverKey::Set),
@@ -137,7 +139,7 @@ pub fn potential_rows(scan: &SavedScan, options: &ShareOptions) -> Vec<ShareRow>
             version: row.version.clone(),
             creator: row.creator.clone(),
             ago: since(scan, row.unix_time),
-            mods: mod_acronyms(&row.mods),
+            mods: with_classic(mod_acronyms(&row.mods), mark(row)),
             accuracy: format!("{:.2}%", row.accuracy),
             pp: format!("{:.0}", row.pp),
             sub_red: row
@@ -146,7 +148,7 @@ pub fn potential_rows(scan: &SavedScan, options: &ShareOptions) -> Vec<ShareRow>
                 .map_or_else(String::new, |kept| lost_text(row.pp, kept)),
             lost: row.lost,
             mark: status_mark(Some(row.status)).0,
-            lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
+            lazer: mark(row),
         })
         .collect()
 }
@@ -217,11 +219,16 @@ pub fn unranked_picture(scan: &SavedScan, options: &ShareOptions) -> Option<Unra
         return None;
     }
     let counted = combined(top, &scan.lost, sources);
-    let rows = counted
+    let picked: Vec<&PotentialRow> = counted
         .rows
         .iter()
         .filter(|row| row.lost || row.extra.is_some())
         .take(options.count.min(MAX_IMAGE_ROWS))
+        .collect();
+    let mixed = picked.iter().any(|row| row.lazer);
+    let mark = |row: &PotentialRow| lazer_mark(row.lazer, row.unix_time, mixed);
+    let rows = picked
+        .into_iter()
         .map(|row| ShareRow {
             place: row.place.to_string(),
             cover: row.beatmapset_id.map(CoverKey::Set),
@@ -231,7 +238,7 @@ pub fn unranked_picture(scan: &SavedScan, options: &ShareOptions) -> Option<Unra
             version: row.version.clone(),
             creator: row.creator.clone(),
             ago: since(scan, row.unix_time),
-            mods: mod_acronyms(&row.mods),
+            mods: with_classic(mod_acronyms(&row.mods), mark(row)),
             accuracy: format!("{:.2}%", row.accuracy),
             pp: format!("{:.0}", row.pp),
             sub_red: row
@@ -240,7 +247,7 @@ pub fn unranked_picture(scan: &SavedScan, options: &ShareOptions) -> Option<Unra
                 .map_or_else(String::new, |kept| lost_text(row.pp, kept)),
             lost: row.lost,
             mark: play_mark(Some(row.status), row.extra).0,
-            lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
+            lazer: mark(row),
         })
         .collect();
     let accuracy = if counted.rows.is_empty() {

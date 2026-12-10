@@ -1,5 +1,5 @@
 import { T } from "theme.slint";
-import { CornerMarks, LazerMark, NumbersLine, StatusMark } from "marks.slint";
+import { CornerMarks, NumbersLine, StatusMark } from "marks.slint";
 
 export struct ShareMod {
     icon: image,
@@ -74,7 +74,6 @@ component ShareRow inherits Rectangle {
             alignment: center;
             spacing: 2px;
             StatusMark { icon: root.item.status-icon; }
-            if root.item.lazer > 0: LazerMark { lazer: root.item.lazer; }
         }
         VerticalLayout {
             alignment: center;
@@ -206,6 +205,7 @@ component ShareRow inherits Rectangle {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 1px;
+                    opacity: root.item.lazer == 2 ? 0.5 : 1;
                     Text {
                         text: root.item.pp;
                         color: root.item.lost ? T.lost : #ffffff;
@@ -776,7 +776,6 @@ export component MilestonePlayView inherits Rectangle {
         overweighted: root.play.overweighted;
         fair: root.play.fair;
         unranked: root.play.unranked;
-        lazer: root.play.lazer;
     }
     if root.play.ring == 3: Text {
         x: 76px;
@@ -844,6 +843,7 @@ export component MilestonePlayView inherits Rectangle {
             Text {
                 text: root.play.now;
                 color: root.play.below ? T.down : #ffffff;
+                opacity: root.play.lazer == 2 ? 0.5 : 1;
                 font-size: 14px;
                 font-weight: 600;
             }
@@ -981,22 +981,14 @@ export component MilestonesChart inherits Rectangle {
         y: 26px;
         width: 1.5px;
         height: root.plot-height - 26px;
-        background: (root.lazer-early ? T.meta : T.lazer).with-alpha(0.55);
-    }
-    for mark in root.lazer: Image {
-        x: mark.x + 4px;
-        y: root.plot-height - 17px;
-        width: 11px;
-        height: 13px;
-        source: @image-url("../assets/i-bolt.svg");
-        colorize: root.lazer-early ? T.meta : T.lazer;
-        image-fit: contain;
+        background: T.lazer.with-alpha(root.lazer-early ? 0.3 : 0.6);
     }
     for mark in root.lazer: Text {
-        x: mark.x + 17px;
+        x: mark.x + 6px;
         y: root.plot-height - 19px;
         text: mark.label;
-        color: root.lazer-early ? T.meta : T.lazer;
+        color: T.lazer;
+        opacity: root.lazer-early ? 0.5 : 1;
         font-size: 12px;
         font-weight: 600;
     }
@@ -1224,8 +1216,8 @@ export component ShareMilestones inherits Window {
                     label: "playing since";
                 }
                 if root.lazer-since != "": MilestonesStat {
-                    value: root.lazer-since;
-                    label: "mostly lazer since";
+                    value: "osu!lazer";
+                    label: "plays mostly on\nsince " + root.lazer-since;
                     tone: T.lazer;
                 }
                 MilestonesStat {
@@ -1371,8 +1363,8 @@ export component ShareAccount inherits Window {
                     label: "playing since";
                 }
                 if root.lazer-since != "": MilestonesStat {
-                    value: root.lazer-since;
-                    label: "mostly lazer since";
+                    value: "osu!lazer";
+                    label: "plays mostly on\nsince " + root.lazer-since;
                     tone: T.lazer;
                 }
                 MilestonesStat {

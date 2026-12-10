@@ -72,6 +72,7 @@ pub enum LazerFolder {
 
 pub struct Source {
     pub osu_dir: Option<PathBuf>,
+    pub stable: bool,
     pub lazer: LazerFolder,
     pub player: Option<String>,
     pub songs_dir: Option<PathBuf>,
@@ -189,11 +190,18 @@ pub fn read(
         LazerFolder::Auto => setup::resolve_lazer_dir(None).ok().flatten(),
         LazerFolder::Dir(dir) => setup::resolve_lazer_dir(Some(dir))?,
     };
-    let stable_dir = match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
-        Ok(dir) => Some(dir),
-        Err(_) if source.osu_dir.is_none() && lazer_dir.is_some() => None,
-        Err(error) => return Err(error),
+    let stable_dir = if source.stable {
+        match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
+            Ok(dir) => Some(dir),
+            Err(_) if source.osu_dir.is_none() && lazer_dir.is_some() => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
     };
+    if stable_dir.is_none() && lazer_dir.is_none() {
+        anyhow::bail!("no osu!lazer folder found: pass it with --lazer-dir");
+    }
     let config = stable_dir
         .as_deref()
         .map(setup::read_user_config)

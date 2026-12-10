@@ -87,12 +87,22 @@ pub struct MilestonePlay {
     pub first: Option<Box<SavedFirst>>,
 }
 
-pub fn lazer_mark(lazer: bool, time: i64) -> i32 {
+pub const CLASSIC: i32 = 3;
+
+pub fn lazer_mark(lazer: bool, time: i64, mixed: bool) -> i32 {
     match (lazer, time < LAZER_PP_SINCE) {
+        (false, _) if mixed => CLASSIC,
         (false, _) => 0,
         (true, false) => 1,
         (true, true) => 2,
     }
+}
+
+pub fn with_classic(mut mods: Vec<String>, mark: i32) -> Vec<String> {
+    if mark == CLASSIC {
+        mods.push("CL".to_owned());
+    }
+    mods
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -454,9 +464,10 @@ fn card(
     play: &SavedFirst,
     ring: Ring,
     milestone: u32,
-    (scale, systems): (Scale, &[SavedSystem]),
+    (scale, systems, mixed): (Scale, &[SavedSystem], bool),
     zone: &TimeZone,
 ) -> MilestonePlay {
+    let mark = lazer_mark(play.lazer, play.time, mixed);
     MilestonePlay {
         ring,
         cover: (play.beatmapset_id > 0).then_some(CoverKey::Set(play.beatmapset_id)),
@@ -464,7 +475,7 @@ fn card(
         version: play.version.clone(),
         day: stamp(play.time, zone, "%-d %b %Y"),
         time: stamp(play.time, zone, "%H:%M"),
-        then: if lazer_mark(play.lazer, play.time) == 2 {
+        then: if mark == 2 {
             "\u{2014}".to_owned()
         } else {
             format!(
@@ -475,10 +486,13 @@ fn card(
         },
         now: scale.show(play.now),
         below: scale.below(play.now, milestone),
-        mods: mod_acronyms(&play.mods)
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
+        mods: with_classic(
+            mod_acronyms(&play.mods)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            mark,
+        ),
         beatmap_id: play.beatmap_id,
         note: note(play, zone),
         loved: play.details.as_ref().is_some_and(|details| details.loved),
@@ -488,7 +502,7 @@ fn card(
             .as_ref()
             .is_some_and(|details| details.unranked),
         fair: false,
-        lazer: lazer_mark(play.lazer, play.time),
+        lazer: mark,
         first: Some(Box::new(play.clone())),
     }
 }
@@ -524,7 +538,7 @@ fn lanes(timeline: &SavedTimeline, zone: &TimeZone) -> Vec<Lane> {
         &timeline.firsts_then,
         &timeline.regains,
         &timeline.firsts_now,
-        (Scale::Pp, &timeline.systems),
+        (Scale::Pp, &timeline.systems, timeline.first_lazer.is_some()),
         zone,
     )
 }
@@ -533,7 +547,7 @@ pub fn lanes_of(
     firsts_then: &[SavedFirst],
     regains: &[SavedFirst],
     firsts_now: &[SavedFirst],
-    (scale, systems): (Scale, &[SavedSystem]),
+    (scale, systems, mixed): (Scale, &[SavedSystem], bool),
     zone: &TimeZone,
 ) -> Vec<Lane> {
     let milestones: BTreeSet<u32> = firsts_then
@@ -580,7 +594,7 @@ pub fn lanes_of(
             }
             let mut cards: Vec<MilestonePlay> = plays
                 .into_iter()
-                .map(|(play, ring)| card(play, ring, milestone, (scale, systems), zone))
+                .map(|(play, ring)| card(play, ring, milestone, (scale, systems, mixed), zone))
                 .collect();
             if let Some(index) = fair {
                 cards[index].fair = true;
@@ -627,7 +641,7 @@ fn dots(
 }
 
 fn lazer_box(x: f64, height: f64) -> LabelBox {
-    (x + 2.0, height - 21.0, x + 126.0, height - 3.0)
+    (x + 2.0, height - 21.0, x + 66.0, height - 3.0)
 }
 
 fn label_box(center: f64, top: f64, width: f64) -> LabelBox {
@@ -911,7 +925,7 @@ pub fn chart_in(
         .map(|time| Mark {
             x: vx(time) as f32,
             y: 0.0,
-            label: "first lazer play".to_owned(),
+            label: "osu!lazer".to_owned(),
             side: Side::Above,
             at: time,
         })
@@ -1107,7 +1121,7 @@ mod tests {
             &[first],
             again,
             now,
-            (super::Scale::Pp, &[]),
+            (super::Scale::Pp, &[], false),
             &TimeZone::UTC,
         )
         .remove(0)
@@ -1280,6 +1294,18 @@ mod tests {
             mark(true, super::LAZER_PP_SINCE - 1),
             (2, 0, "\u{2014}".to_owned())
         );
+        let mut stable = detailed(play(1, 8, JAN_2017, 8.25, 8.6));
+        stable.mods = "HD".to_owned();
+        let mixed = super::lanes_of(
+            &[stable],
+            &[],
+            &[],
+            (super::Scale::Pp, &[], true),
+            &TimeZone::UTC,
+        )
+        .remove(0);
+        assert_eq!(mixed.plays[0].lazer, super::CLASSIC);
+        assert_eq!(mixed.plays[0].mods, ["HD", "CL"]);
     }
 
     #[test]
@@ -1293,7 +1319,7 @@ mod tests {
         shown.first_lazer = Some(first);
         shown.lazer_since = Some(first);
         let card = milestones_card(&shown, &TimeZone::UTC).unwrap();
-        assert_eq!(labels(&card.chart.lazer), ["first lazer play"]);
+        assert_eq!(labels(&card.chart.lazer), ["osu!lazer"]);
         assert_eq!(card.chart.lazer_early, first < super::LAZER_PP_SINCE);
         let x = f64::from(card.chart.lazer[0].x);
         assert!((x - card.chart.x_at(first)).abs() < 0.5);

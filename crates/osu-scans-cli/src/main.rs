@@ -65,10 +65,16 @@ struct Source {
     lazer_dir: Option<PathBuf>,
     #[arg(
         long,
-        conflicts_with = "lazer_dir",
+        conflicts_with_all = ["lazer_dir", "client"],
         help = "Do not read the osu!lazer folder"
     )]
     no_lazer: bool,
+    #[arg(
+        long,
+        value_enum,
+        help = "Which osu! you play: stable, lazer or both; remembered once given, both by default"
+    )]
+    client: Option<ClientArg>,
     #[arg(
         long,
         help = "Player name; read from the osu! config, or from osu!lazer's settings, by default"
@@ -104,6 +110,23 @@ struct View {
     limit: usize,
     #[arg(long, help = "Print JSON instead of a table")]
     json: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ClientArg {
+    Stable,
+    Lazer,
+    Both,
+}
+
+impl From<ClientArg> for setup::Client {
+    fn from(client: ClientArg) -> Self {
+        match client {
+            ClientArg::Stable => setup::Client::Stable,
+            ClientArg::Lazer => setup::Client::Lazer,
+            ClientArg::Both => setup::Client::Both,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -365,13 +388,35 @@ fn table_for(source: &Source, events: &mut dyn FnMut(Event)) -> Option<PathBuf> 
     Some(path)
 }
 
-fn pipeline_source(source: &Source, maps: Option<&Path>) -> pipeline::Source {
-    pipeline::Source {
+fn client_of(source: &Source) -> Result<setup::Client> {
+    let client = match (source.client, source.no_lazer) {
+        (Some(client), _) => setup::Client::from(client),
+        (None, true) => setup::Client::Stable,
+        (None, false) => setup::saved_client().unwrap_or(setup::Client::Both),
+    };
+    ensure!(
+        client.reads_stable() || source.osu_dir.is_none(),
+        "--osu-dir does not go with --client lazer"
+    );
+    ensure!(
+        client.reads_lazer() || source.lazer_dir.is_none(),
+        "--lazer-dir does not go with --client stable"
+    );
+    if source.client.is_some() {
+        setup::remember_client(client)?;
+    }
+    Ok(client)
+}
+
+fn pipeline_source(source: &Source, maps: Option<&Path>) -> Result<pipeline::Source> {
+    let client = client_of(source)?;
+    Ok(pipeline::Source {
         osu_dir: source.osu_dir.clone(),
-        lazer: match (&source.lazer_dir, source.no_lazer) {
-            (Some(dir), _) => LazerFolder::Dir(dir.clone()),
-            (None, true) => LazerFolder::Off,
-            (None, false) => LazerFolder::Auto,
+        stable: client.reads_stable(),
+        lazer: match &source.lazer_dir {
+            _ if !client.reads_lazer() => LazerFolder::Off,
+            Some(dir) => LazerFolder::Dir(dir.clone()),
+            None => LazerFolder::Auto,
         },
         player: source.player.clone(),
         songs_dir: source.songs_dir.clone(),
@@ -379,7 +424,7 @@ fn pipeline_source(source: &Source, maps: Option<&Path>) -> pipeline::Source {
         maps: maps.map(Path::to_path_buf),
         stop_on_lookup_error: false,
         map_table: None,
-    }
+    })
 }
 
 fn dump_replays(
@@ -391,7 +436,7 @@ fn dump_replays(
 ) -> Result<()> {
     let (mut api, hint) = connect(source, notes);
     let read = pipeline::read(
-        &pipeline_source(source, None),
+        &pipeline_source(source, None)?,
         api.as_deref_mut().map(|api| api as &mut dyn Api),
         hint,
         timings,
@@ -418,7 +463,7 @@ fn show_lost(
 ) -> Result<()> {
     let (mut api, hint) = connect(source, notes);
     let read = pipeline::read(
-        &pipeline_source(source, view.maps.as_deref()),
+        &pipeline_source(source, view.maps.as_deref())?,
         api.as_deref_mut().map(|api| api as &mut dyn Api),
         hint,
         timings,
@@ -497,7 +542,7 @@ fn show_potential(
 ) -> Result<()> {
     let (api, hint) = connect(source, notes);
     let mut api = api.with_context(|| format!("the potential top needs the osu! API: {hint}"))?;
-    let mut from = pipeline_source(source, maps);
+    let mut from = pipeline_source(source, maps)?;
     from.map_table = table_for(source, events);
     from.stop_on_lookup_error = true;
     let mut read = pipeline::read(
@@ -615,7 +660,7 @@ fn submit(
     let scans_dir = history::scans_dir().context("cannot find a folder for the scans")?;
     let (api, hint) = connect(source, notes);
     let mut api = api.with_context(|| format!("sending a scan needs the osu! API: {hint}"))?;
-    let mut from = pipeline_source(source, None);
+    let mut from = pipeline_source(source, None)?;
     from.map_table = table_for(source, events);
     from.stop_on_lookup_error = true;
     let mut read = pipeline::read(
@@ -776,15 +821,20 @@ fn send_waiting_replays(source: &Source) -> Result<()> {
         .filter(|session| session.server == base.trim_end_matches('/'))
         .with_context(|| format!("sending replays needs your osu! login: {LOGIN_HINT}"))?;
     let scans_dir = history::scans_dir().context("cannot find a folder for the scans")?;
-    let lazer = match (&source.lazer_dir, source.no_lazer) {
-        (_, true) => None,
-        (Some(dir), false) => setup::resolve_lazer_dir(Some(dir))?,
-        (None, false) => setup::resolve_lazer_dir(None).ok().flatten(),
+    let client = client_of(source)?;
+    let lazer = match &source.lazer_dir {
+        _ if !client.reads_lazer() => None,
+        Some(dir) => setup::resolve_lazer_dir(Some(dir))?,
+        None => setup::resolve_lazer_dir(None).ok().flatten(),
     };
-    let stable = match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
-        Ok(dir) => dir.join("Data").join("r"),
-        Err(_) if source.osu_dir.is_none() && lazer.is_some() => PathBuf::new(),
-        Err(error) => return Err(error),
+    let stable = if client.reads_stable() {
+        match setup::resolve_osu_dir(source.osu_dir.as_deref()) {
+            Ok(dir) => dir.join("Data").join("r"),
+            Err(_) if source.osu_dir.is_none() && lazer.is_some() => PathBuf::new(),
+            Err(error) => return Err(error),
+        }
+    } else {
+        PathBuf::new()
     };
     let folders = replays::ReplayFolders { stable, lazer };
     let mut server = Server::new(Http::new(USER_AGENT), &base).with_session(&session.token);

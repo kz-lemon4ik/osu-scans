@@ -236,6 +236,8 @@ export global State {
     callback open-score-page(string);
     in-out property <string> osu-dir;
     in-out property <string> lazer-dir;
+    in-out property <int> client;
+    in-out property <bool> client-open;
     in-out property <bool> busy;
     in-out property <string> status;
     in-out property <float> progress;
@@ -333,6 +335,8 @@ export global State {
     in-out property <bool> sending;
 
     callback pick-folder();
+    callback pick-folder-of(int);
+    callback choose-client(int);
     callback start-scan();
     callback cancel-scan();
     callback open-keys();

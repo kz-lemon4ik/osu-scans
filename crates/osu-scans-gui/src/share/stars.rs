@@ -121,7 +121,17 @@ pub fn stars_card(
         .iter()
         .map(|(title, then, now)| StarSection {
             title,
-            lanes: lanes_of(then, &[], now, (Scale::Stars, &timeline.systems), zone),
+            lanes: lanes_of(
+                then,
+                &[],
+                now,
+                (
+                    Scale::Stars,
+                    &timeline.systems,
+                    timeline.first_lazer.is_some(),
+                ),
+                zone,
+            ),
         })
         .filter(|section| !section.lanes.is_empty())
         .collect();

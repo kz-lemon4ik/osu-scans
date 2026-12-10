@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { T } from "theme.slint";
 import { State, ScoreRow, FootItem, SourceChip } from "state.slint";
 import { EmptyState, IconButton, KeyFocus, LabeledTick, Segments, TipArea, HintArea } from "widgets.slint";
-import { GradeArt, LazerMark, StatusMark } from "marks.slint";
+import { GradeArt, StatusMark } from "marks.slint";
 
 component TitleLine inherits Rectangle {
     in property <string> title;
@@ -296,22 +296,6 @@ component RowView inherits Rectangle {
                     }
                 }
             }
-            if root.item.lazer > 0: LazerMark {
-                lazer: root.item.lazer;
-                RowHint {
-                    accessible-role: image;
-                    accessible-label: root.item.lazer == 1 ? "Played on osu!lazer" : "Played on osu!lazer before it gave pp";
-                    tip: root.item.lazer == 1 ? "Played on osu!lazer" : "Played on osu!lazer before it gave pp";
-                    anchor: parent.absolute-position;
-                    anchor-height: parent.height;
-                    open => {
-                        root.open();
-                    }
-                    copy => {
-                        root.copy();
-                    }
-                }
-            }
         }
         VerticalLayout {
             alignment: center;
@@ -413,6 +397,7 @@ component RowView inherits Rectangle {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 1px;
+                    opacity: root.item.lazer == 2 ? 0.5 : 1;
                     Text {
                         text: root.item.pp;
                         color: root.item.lost ? T.lost : #ffffff;

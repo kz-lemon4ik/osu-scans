@@ -907,6 +907,7 @@ fn lost_footer(items: &[Item]) -> Vec<(String, String)> {
 }
 
 fn weighted_items(zone: &TimeZone, rows: &[PotentialRow]) -> Vec<Item> {
+    let mixed = rows.iter().any(|row| row.lazer);
     rows.iter()
         .map(|row| {
             let mut item = Item::new(
@@ -934,7 +935,7 @@ fn weighted_items(zone: &TimeZone, rows: &[PotentialRow]) -> Vec<Item> {
             item.kept_pp = row.kept_pp;
             item.beatmapset_id = row.beatmapset_id;
             item.extra = row.extra;
-            item.lazer = crate::share::milestones::lazer_mark(row.lazer, row.unix_time);
+            item.lazer = crate::share::milestones::lazer_mark(row.lazer, row.unix_time, mixed);
             item
         })
         .collect()
@@ -1516,6 +1517,13 @@ mod tests {
         );
     }
 
+    fn stable_alone() -> PotentialRow {
+        PotentialRow {
+            mods: "HD".to_owned(),
+            ..extra(2, 12, 200.0, Extra::Loved)
+        }
+    }
+
     fn extra(place: usize, beatmap_id: u32, pp: f64, kind: Extra) -> PotentialRow {
         PotentialRow {
             beatmap_id,
@@ -1532,21 +1540,34 @@ mod tests {
     }
 
     #[test]
-    fn a_lazer_play_is_marked_in_its_row_and_greyed_before_lazer_gave_pp() {
+    fn a_stable_play_next_to_lazer_ones_shows_classic_and_early_lazer_pp_is_dimmed() {
         let mut lazer = extra(1, 11, 300.0, Extra::Loved);
         lazer.lazer = true;
+        lazer.mods = "HD".to_owned();
         lazer.unix_time = osu_scans_core::timeline::LAZER_PP_SINCE;
         let mut early = lazer.clone();
         early.unix_time = osu_scans_core::timeline::LAZER_PP_SINCE - 1;
-        let stable = extra(2, 12, 200.0, Extra::Loved);
+        let mut stable = extra(2, 12, 200.0, Extra::Loved);
+        stable.mods = "HD".to_owned();
         let items = super::weighted_items(&TimeZone::UTC, &[lazer, early, stable]);
         let marks: Vec<i32> = items.iter().map(|item| item.lazer).collect();
-        assert_eq!(marks, [1, 2, 0]);
-        let rows: Vec<i32> = items
-            .iter()
-            .map(|item| crate::view::row(item).lazer)
-            .collect();
-        assert_eq!(rows, [1, 2, 0]);
+        assert_eq!(marks, [1, 2, 3]);
+        let rows: Vec<crate::ScoreRow> = items.iter().map(crate::view::row).collect();
+        let mods = |row: &crate::ScoreRow| -> Vec<String> {
+            use slint::Model;
+            row.mods.iter().map(|pill| pill.text.to_string()).collect()
+        };
+        assert_eq!(mods(&rows[0]), ["HD"]);
+        assert_eq!(mods(&rows[2]), ["HD", "CL"]);
+        assert!(
+            rows[1]
+                .pp_tip
+                .starts_with("Played on osu!lazer before 30 January 2024")
+        );
+        assert!(!rows[0].pp_tip.starts_with("Played on osu!lazer"));
+        let alone = super::weighted_items(&TimeZone::UTC, &[stable_alone()]);
+        assert_eq!(alone[0].lazer, 0);
+        assert_eq!(mods(&crate::view::row(&alone[0])), ["HD"]);
     }
 
     fn counted_table() -> Table {

@@ -445,7 +445,6 @@ component MilestoneCard inherits Rectangle {
         overweighted: root.play.overweighted;
         fair: root.play.fair;
         unranked: root.play.unranked;
-        lazer: root.play.lazer;
     }
     if root.play.ring == 3: Text {
         x: 90px;
@@ -512,6 +511,7 @@ component MilestoneCard inherits Rectangle {
             if root.play.now != "": Text {
                 text: root.play.now;
                 color: root.play.below ? T.down : #ffffff;
+                opacity: root.play.lazer == 2 ? 0.5 : 1;
                 font-size: T.text-number;
                 font-weight: 600;
             }

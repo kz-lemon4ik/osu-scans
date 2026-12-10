@@ -144,6 +144,7 @@ pub struct Sheet {
     pub scale: Scale,
     pub note: String,
     pub fair: bool,
+    pub mark: i32,
 }
 
 pub fn milestones(
@@ -172,7 +173,7 @@ pub fn milestones(
         &timeline.firsts_then,
         &timeline.regains,
         &timeline.firsts_now,
-        (Scale::Pp, &timeline.systems),
+        (Scale::Pp, &timeline.systems, timeline.first_lazer.is_some()),
         zone,
     );
     state.set_history_lanes(lane_items(
@@ -291,6 +292,7 @@ fn sheet_of(sheets: &RefCell<Vec<Sheet>>, play: &MilestonePlay, scale: Scale) ->
         scale,
         note: play.note.clone(),
         fair: play.fair,
+        mark: play.lazer,
     });
     i32::try_from(sheets.len()).unwrap_or_default()
 }

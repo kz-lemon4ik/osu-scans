@@ -21,11 +21,30 @@ pub const TERMS_VERSION: &str = "2026-12-01";
 pub const SCORES_TO_SHOW: RangeInclusive<u16> = 1..=100;
 const DEFAULT_SCORES_TO_SHOW: u16 = 10;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Client {
+    Stable,
+    Lazer,
+    Both,
+}
+
+impl Client {
+    pub fn reads_stable(self) -> bool {
+        self != Client::Lazer
+    }
+
+    pub fn reads_lazer(self) -> bool {
+        self != Client::Stable
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub osu_dir: Option<PathBuf>,
     pub lazer_dir: Option<PathBuf>,
+    pub client: Option<Client>,
     pub player: Option<String>,
     pub include_all: bool,
     pub check_missing: bool,
@@ -48,6 +67,7 @@ impl Default for Settings {
         Self {
             osu_dir: None,
             lazer_dir: None,
+            client: None,
             player: None,
             include_all: false,
             check_missing: false,
@@ -172,6 +192,20 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<()> {
     }
     write_atomic(path, &serde_json::to_vec_pretty(settings)?)
         .with_context(|| format!("cannot write {}", path.display()))
+}
+
+pub fn saved_client() -> Option<Client> {
+    config_file().and_then(|path| load_settings(&path).client)
+}
+
+pub fn remember_client(client: Client) -> Result<()> {
+    let path = config_file().context("cannot find a folder for the settings")?;
+    let mut settings = load_settings(&path);
+    if settings.client == Some(client) {
+        return Ok(());
+    }
+    settings.client = Some(client);
+    save_settings(&path, &settings)
 }
 
 pub fn config_file() -> Option<PathBuf> {

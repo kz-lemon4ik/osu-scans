@@ -1,6 +1,7 @@
 import { T, Tip, Focus } from "theme.slint";
 import { State } from "state.slint";
-import { HoverBox, GhostIconButton, Link } from "widgets.slint";
+import { GhostIconButton, Link, Segments } from "widgets.slint";
+import { ClientSheet, FolderRow } from "client.slint";
 import { AccountCard } from "account.slint";
 import { LogBox } from "log.slint";
 import { StartScan, ProgressBar, StatusLine } from "controls.slint";
@@ -215,73 +216,26 @@ export component MainWindow inherits Window {
                     }
                 }
                 Rectangle { height: root.compact ? 12px : 18px; }
-                Text {
-                    text: State.osu-dir != "" && State.lazer-dir != "" ? "osu! folders" : "osu! folder";
-                    color: T.lbl;
-                    font-size: T.text-heading;
-                    font-weight: 600;
-                }
-                Rectangle { height: 8px; }
-                HoverBox {
-                    height: State.osu-dir != "" && State.lazer-dir != "" ? 62px : 44px;
-                    border-radius: 8px;
-                    background: T.field;
-                    label: "osu! folder";
-                    cursor: State.busy ? MouseCursor.default : MouseCursor.pointer;
-                    enabled: !State.busy;
-                    clicked => {
+                Segments {
+                    options: ["osu!stable", "osu!lazer", "Both"];
+                    current: State.client - 1;
+                    group: "osu! client";
+                    picked(index) => {
                         if (!State.busy) {
-                            State.pick-folder();
+                            State.choose-client(index + 1);
                         }
                     }
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 6px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            if State.osu-dir == "" && State.lazer-dir == "": Text {
-                                width: parent.width;
-                                horizontal-alignment: left;
-                                overflow: elide;
-                                text: "Choose your osu! or osu!lazer folder";
-                                color: T.logts;
-                                font-size: T.text-body;
-                                font-italic: true;
-                                vertical-alignment: center;
-                            }
-                            VerticalLayout {
-                                width: parent.width;
-                                alignment: center;
-                                spacing: 2px;
-                                if State.osu-dir != "": Text {
-                                    horizontal-alignment: left;
-                                    text: State.lazer-dir != "" ? "osu!stable: " + State.osu-dir : State.osu-dir;
-                                    color: T.ftext;
-                                    font-size: T.text-body;
-                                    font-italic: true;
-                                    overflow: elide;
-                                }
-                                if State.lazer-dir != "": Text {
-                                    horizontal-alignment: left;
-                                    text: "osu!lazer: " + State.lazer-dir;
-                                    color: State.osu-dir != "" ? T.logts : T.ftext;
-                                    font-size: T.text-body;
-                                    font-italic: true;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            GhostIconButton {
-                                icon: @image-url("../assets/i-folder.svg");
-                                tip: "Choose the osu! or osu!lazer folder";
-                                enabled: !State.busy;
-                                clicked => {
-                                    State.pick-folder();
-                                }
-                            }
-                        }
+                }
+                Rectangle { height: 8px; }
+                VerticalLayout {
+                    spacing: 8px;
+                    if State.client != 2: FolderRow {
+                        kind: 1;
+                        path: State.osu-dir;
+                    }
+                    if State.client != 1: FolderRow {
+                        kind: 2;
+                        path: State.lazer-dir;
                     }
                 }
                 Rectangle { height: 20px; }
@@ -440,6 +394,10 @@ export component MainWindow inherits Window {
             height: root.height;
         }
         if State.terms-open: TermsSheet {
+            width: root.width;
+            height: root.height;
+        }
+        if State.client-open: ClientSheet {
             width: root.width;
             height: root.height;
         }

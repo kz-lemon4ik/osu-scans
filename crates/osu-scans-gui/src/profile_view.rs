@@ -213,6 +213,7 @@ fn by_year(rows: &[OnlineRow], zone: &TimeZone) -> Vec<Count> {
 
 pub fn year_lane(rows: &[OnlineRow], year: &str, zone: &TimeZone) -> Option<Lane> {
     let wanted: i16 = year.parse().ok()?;
+    let mixed = rows.iter().any(|row| row.lazer);
     let mut found: Vec<(&OnlineRow, Zoned)> = rows
         .iter()
         .filter(|row| row.unix_time > 0)
@@ -237,14 +238,17 @@ pub fn year_lane(rows: &[OnlineRow], year: &str, zone: &TimeZone) -> Option<Lane
                 then: format!("{} pp", thousands(row.pp)),
                 now: String::new(),
                 below: false,
-                mods: mod_acronyms(&row.mods),
+                mods: crate::share::milestones::with_classic(
+                    mod_acronyms(&row.mods),
+                    crate::share::milestones::lazer_mark(row.lazer, row.unix_time, mixed),
+                ),
                 beatmap_id: row.beatmap_id,
                 note: String::new(),
                 loved: false,
                 overweighted: false,
                 unranked: false,
                 fair: false,
-                lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time),
+                lazer: crate::share::milestones::lazer_mark(row.lazer, row.unix_time, mixed),
                 first: None,
             })
             .collect(),

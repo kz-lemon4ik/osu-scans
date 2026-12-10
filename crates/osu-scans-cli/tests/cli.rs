@@ -395,6 +395,60 @@ fn a_lazer_folder_given_by_a_relative_path_still_finds_its_maps() {
         .output()
         .unwrap();
     assert!(!nameless.status.success());
+    let mixed = Command::new(env!("CARGO_BIN_EXE_osu-scans"))
+        .args([
+            "scan",
+            "--offline",
+            "--client",
+            "lazer",
+            "--osu-dir",
+            "osu",
+            "--output",
+            "out.json",
+        ])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("USER", "osu-scans-test")
+        .env_remove("APPDATA")
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(!mixed.status.success());
+    assert!(
+        text(&mixed.stderr).contains("--osu-dir does not go with --client lazer"),
+        "{}",
+        text(&mixed.stderr)
+    );
+    let saved =
+        || fs::read_to_string(home.path().join("config/osu-scans/config.json")).unwrap_or_default();
+    assert!(saved().contains("\"client\": null"), "{}", saved());
+    let chosen = Command::new(env!("CARGO_BIN_EXE_osu-scans"))
+        .args([
+            "scan",
+            "--offline",
+            "--client",
+            "lazer",
+            "--lazer-dir",
+            "lazer",
+            "--player",
+            "Lemon",
+            "--output",
+            "out.json",
+        ])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("USER", "osu-scans-test")
+        .env_remove("APPDATA")
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("OSU_SCANS_SERVER", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert!(chosen.status.success(), "{}", text(&chosen.stderr));
+    assert!(saved().contains("\"client\": \"lazer\""), "{}", saved());
     assert!(
         text(&nameless.stderr)
             .contains("no player name in the osu!lazer settings, pass --player <name>"),

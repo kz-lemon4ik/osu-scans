@@ -34,6 +34,7 @@ pub fn mod_color(acronym: &str) -> u32 {
         "EZ" | "NF" | "HT" => 0xb3ff66,
         "SO" | "AP" | "RX" => 0x66ccff,
         "TD" => 0xffcc22,
+        "CL" => 0x8c66ff,
         _ => MOD_FALLBACK,
     }
 }
@@ -54,6 +55,7 @@ pub fn mod_name(acronym: &str) -> &str {
         "AP" => "Autopilot",
         "RX" => "Relax",
         "TD" => "Touch Device",
+        "CL" => "Classic: played on osu!stable",
         other => other,
     }
 }
@@ -89,6 +91,8 @@ fn weight_tip(weight: f64, weighted: f64) -> String {
 }
 
 const LOVED_LOSS: &str = "osu! gives no pp on Loved maps, so the loss counts as if it did";
+
+const EARLY_LAZER: &str = "Played on osu!lazer before 30 January 2024: no pp on osu!";
 
 pub const MOD_PILL_WIDTH: f32 = 30.0;
 pub const MOD_PILL_GAP: f32 = 2.0;
@@ -167,9 +171,11 @@ pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
     ModelRc::new(VecModel::from(chips))
 }
 
-fn mod_pills(mods: &str) -> ModelRc<ModPill> {
+fn mod_pills(mods: &str, mark: i32) -> ModelRc<ModPill> {
+    let classic = (mark == crate::share::milestones::CLASSIC).then_some("CL");
     let pills: Vec<ModPill> = mod_acronyms(mods)
         .into_iter()
+        .chain(classic)
         .map(|acronym| {
             let icon = MOD_ICONS.with(|icons| icons.get(acronym).cloned());
             ModPill {
@@ -235,11 +241,16 @@ pub fn row(item: &Item) -> ScoreRow {
         date_short: item.date_short.as_str().into(),
         link: beatmap_link(item.beatmap_id).into(),
         beatmap_id: item.beatmap_id.map_or(0, |id| id as i32),
-        mods: mod_pills(&item.mods),
+        mods: mod_pills(&item.mods, item.lazer),
         acc: format!("{:.2}%", item.accuracy).into(),
         pp: format!("{:.0}", item.pp).into(),
         sub_red: sub_red.into(),
-        pp_tip: pp_tip.into(),
+        pp_tip: if item.lazer == 2 {
+            format!("{EARLY_LAZER} \u{b7} {pp_tip}")
+        } else {
+            pp_tip
+        }
+        .into(),
         lost,
         practice: item.extra == Some(Extra::Practice),
         fresh: item.fresh,
@@ -289,7 +300,7 @@ pub fn score_info(item: &Item) -> ScoreInfo {
         title: item.title.as_str().into(),
         byline: byline(&item.artist, &item.creator).into(),
         version: item.version.as_str().into(),
-        mods: mod_pills(&item.mods),
+        mods: mod_pills(&item.mods, item.lazer),
         score: thousands(item.score as f64).into(),
         accuracy: format!("{:.2}%", item.accuracy).into(),
         combo: item
@@ -366,7 +377,7 @@ pub fn milestone_info(sheet: &Sheet, zone: &TimeZone) -> ScoreInfo {
         title: first.title.as_str().into(),
         byline: byline(&details.artist, &details.creator).into(),
         version: first.version.as_str().into(),
-        mods: mod_pills(&first.mods),
+        mods: mod_pills(&first.mods, sheet.mark),
         score: thousands(details.score as f64).into(),
         accuracy: format!("{:.2}%", details.accuracy).into(),
         combo: format!("{}x", thousands(f64::from(details.max_combo))).into(),
@@ -526,6 +537,7 @@ mod tests {
             scale,
             note: String::new(),
             fair: false,
+            mark: 0,
         }
     }
 

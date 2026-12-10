@@ -216,6 +216,7 @@ fn fill_osu_folder(root: &Path) {
 fn source(dir: &Path, maps: Option<PathBuf>) -> Source {
     Source {
         osu_dir: Some(dir.to_path_buf()),
+        stable: true,
         lazer: LazerFolder::Off,
         player: Some("Lemon".into()),
         songs_dir: None,

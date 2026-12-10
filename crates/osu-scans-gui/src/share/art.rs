@@ -21,7 +21,7 @@ pub const GRADES: [(Grade, &[u8]); 8] = [
     (Grade::D, picture!("grades/D.png")),
 ];
 
-pub const MODS: [(&str, &[u8]); 12] = [
+pub const MODS: [(&str, &[u8]); 13] = [
     ("NF", picture!("mods/NF.png")),
     ("EZ", picture!("mods/EZ.png")),
     ("TD", picture!("mods/TD.png")),
@@ -34,9 +34,10 @@ pub const MODS: [(&str, &[u8]); 12] = [
     ("FL", picture!("mods/FL.png")),
     ("SO", picture!("mods/SO.png")),
     ("PF", picture!("mods/PF.png")),
+    ("CL", picture!("mods/CL.png")),
 ];
 
-pub const MODS_SMALL: [(&str, &[u8]); 12] = [
+pub const MODS_SMALL: [(&str, &[u8]); 13] = [
     ("NF", picture!("mods-small/NF.png")),
     ("EZ", picture!("mods-small/EZ.png")),
     ("TD", picture!("mods-small/TD.png")),
@@ -49,6 +50,7 @@ pub const MODS_SMALL: [(&str, &[u8]); 12] = [
     ("FL", picture!("mods-small/FL.png")),
     ("SO", picture!("mods-small/SO.png")),
     ("PF", picture!("mods-small/PF.png")),
+    ("CL", picture!("mods-small/CL.png")),
 ];
 
 pub const LEMON_SMALL: &[u8] = picture!("lemon-36.png");

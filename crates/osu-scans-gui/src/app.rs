@@ -17,7 +17,7 @@ use osu_scans_app::online::{Online, Player, USER_AGENT};
 use osu_scans_app::pipeline::{self, LazerFolder, Source};
 use osu_scans_app::rows::thousands;
 use osu_scans_app::session::{self as stored, Session as Login};
-use osu_scans_app::setup::Settings;
+use osu_scans_app::setup::{Client, Settings};
 use osu_scans_app::shared::{self, Shared};
 use osu_scans_app::timeline::CoverageKind;
 use osu_scans_app::updates::latest_release;
@@ -33,7 +33,9 @@ use crate::clipboard::{Clipboard, Request};
 use crate::log::{clock_now, stamp};
 use crate::newest::{load_newest, newest_of_player};
 use crate::previews::{Wanted, picture_tops, plan, render_all, step_target};
-use crate::scan::{LOGIN_EXPIRED, NEEDS_ACCOUNT, NEEDS_FOLDER, Phase, ScanState, check_folders};
+use crate::scan::{
+    LOGIN_EXPIRED, NEEDS_ACCOUNT, NEEDS_FOLDER, Phase, ScanState, check_folders, missing_folder,
+};
 use crate::scans::{delete_folders, older_done, older_prompt, reread, size_text};
 use crate::send::{self, Call, Courier, Reply};
 use crate::share::rasters::{self, CoverKey, HttpFetch};
@@ -443,11 +445,46 @@ impl Session {
         if let Ok(Some(dir)) = setup::resolve_lazer_dir(None) {
             state.set_lazer_dir(show_path(&dir).into());
         }
-        if state.get_osu_dir().is_empty() && state.get_lazer_dir().is_empty() {
+        *self.settings.borrow_mut() = load_settings();
+        let found = (
+            !state.get_osu_dir().is_empty(),
+            !state.get_lazer_dir().is_empty(),
+        );
+        let client = self.settings.borrow().client.or(match found {
+            (true, false) => Some(Client::Stable),
+            (false, true) => Some(Client::Lazer),
+            _ => None,
+        });
+        match client {
+            Some(client) => {
+                state.set_client(client_index(client));
+                if self.settings.borrow().client.is_none() {
+                    self.change_settings(|settings| settings.client = Some(client));
+                }
+            }
+            None => state.set_client_open(true),
+        }
+        if found == (false, false) && client.is_some() {
             self.complain(NEEDS_FOLDER);
         }
-        *self.settings.borrow_mut() = load_settings();
         self.note_update(known);
+    }
+
+    fn choose_client(&self, index: i32) {
+        let Some(client) = client_at(index) else {
+            return;
+        };
+        let state = self.window.global::<State>();
+        state.set_client(index);
+        state.set_client_open(false);
+        self.change_settings(|settings| settings.client = Some(client));
+        let missing = (client.reads_stable() && state.get_osu_dir().is_empty())
+            || (client.reads_lazer() && state.get_lazer_dir().is_empty());
+        if missing {
+            self.complain(missing_folder(client));
+        } else if state.get_status_failed() {
+            state.set_status("".into());
+        }
     }
 
     fn restore(self: &Rc<Self>, login: Option<Login>, credentials: Option<Credentials>) {
@@ -739,7 +776,17 @@ impl Session {
 
     fn bind(self: &Rc<Self>, state: &State<'_>) {
         let session = self.clone();
-        state.on_pick_folder(move || session.pick_folder());
+        state.on_pick_folder(move || session.pick_folder("Choose the osu! or osu!lazer folder"));
+        let session = self.clone();
+        state.on_pick_folder_of(move |kind| {
+            session.pick_folder(if kind == 2 {
+                "Choose the osu!lazer folder"
+            } else {
+                "Choose the osu! folder"
+            })
+        });
+        let session = self.clone();
+        state.on_choose_client(move |index| session.choose_client(index));
         let session = self.clone();
         state.on_open_keys(move || session.open_keys());
         let session = self.clone();
@@ -2325,6 +2372,7 @@ impl Session {
         let job = Job {
             source: Source {
                 osu_dir: None,
+                stable: true,
                 lazer: LazerFolder::Off,
                 player: None,
                 songs_dir: None,
@@ -2645,18 +2693,15 @@ impl Session {
         }
     }
 
-    fn pick_folder(self: &Rc<Self>) {
+    fn pick_folder(self: &Rc<Self>, title: &'static str) {
         if self.dialog.swap(true, Ordering::Relaxed) {
             return;
         }
         let weak = self.weak.clone();
         let dialog = self.dialog.clone();
         let spawned = thread::Builder::new().spawn(move || {
-            let picked = std::panic::catch_unwind(|| {
-                rfd::FileDialog::new()
-                    .set_title("Choose the osu! or osu!lazer folder")
-                    .pick_folder()
-            });
+            let picked =
+                std::panic::catch_unwind(|| rfd::FileDialog::new().set_title(title).pick_folder());
             dialog.store(false, Ordering::Relaxed);
             on_ui(&weak, move |app| match picked {
                 Ok(Some(dir)) => app.folder_picked(&dir),
@@ -2772,9 +2817,21 @@ impl Session {
                 return None;
             }
         };
-        let osu_dir = state.get_osu_dir().to_string();
-        let lazer_dir = state.get_lazer_dir().to_string();
-        if let Err(message) = check_folders(&osu_dir, &lazer_dir) {
+        let Some(client) = client_at(state.get_client()) else {
+            state.set_client_open(true);
+            return None;
+        };
+        let osu_dir = if client.reads_stable() {
+            state.get_osu_dir().to_string()
+        } else {
+            String::new()
+        };
+        let lazer_dir = if client.reads_lazer() {
+            state.get_lazer_dir().to_string()
+        } else {
+            String::new()
+        };
+        if let Err(message) = check_folders(client, &osu_dir, &lazer_dir) {
             self.complain(&message);
             return None;
         }
@@ -2787,6 +2844,7 @@ impl Session {
         let job = Job {
             source: Source {
                 osu_dir: (!osu_dir.is_empty()).then(|| PathBuf::from(&osu_dir)),
+                stable: client.reads_stable(),
                 lazer: if lazer_dir.is_empty() {
                     LazerFolder::Off
                 } else {
@@ -3370,6 +3428,23 @@ fn by_id_then_name(
     }
 }
 
+fn client_index(client: Client) -> i32 {
+    match client {
+        Client::Stable => 1,
+        Client::Lazer => 2,
+        Client::Both => 3,
+    }
+}
+
+fn client_at(index: i32) -> Option<Client> {
+    match index {
+        1 => Some(Client::Stable),
+        2 => Some(Client::Lazer),
+        3 => Some(Client::Both),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -3471,6 +3546,7 @@ mod tests {
         state.set_connected(true);
         state.set_user_name("Synthetic".into());
         state.set_osu_dir(osu_folder(root.path()).into());
+        state.set_client(1);
         let root = Fixture {
             dir: root,
             _home: home,
@@ -3641,6 +3717,40 @@ mod tests {
         assert_eq!(job.source.player.as_deref(), Some("Synthetic"));
         *session.login.borrow_mut() = None;
         assert!(session.prepare_scan().is_none());
+    }
+
+    #[test]
+    fn the_chosen_osu_decides_which_folders_a_scan_reads() {
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let lazer = root.dir.path().join("lazer");
+        std::fs::create_dir_all(lazer.join("files")).unwrap();
+        std::fs::write(lazer.join("client.realm"), b"realm").unwrap();
+        state.set_lazer_dir(lazer.display().to_string().into());
+        let read = |index: i32| {
+            session.choose_client(index);
+            let (job, _) = session.prepare_scan().unwrap();
+            (
+                job.source.stable,
+                job.source.osu_dir.is_some(),
+                matches!(
+                    job.source.lazer,
+                    osu_scans_app::pipeline::LazerFolder::Dir(_)
+                ),
+            )
+        };
+        assert_eq!(read(1), (true, true, false));
+        assert_eq!(read(2), (false, false, true));
+        assert_eq!(read(3), (true, true, true));
+        assert_eq!(session.settings.borrow().client, Some(super::Client::Both));
+        assert!(!state.get_client_open());
+        state.set_lazer_dir("".into());
+        session.choose_client(2);
+        assert!(session.prepare_scan().is_none());
+        assert_eq!(state.get_status(), "Choose your osu!lazer folder above");
+        state.set_client(0);
+        assert!(session.prepare_scan().is_none());
+        assert!(state.get_client_open());
     }
 
     #[test]
