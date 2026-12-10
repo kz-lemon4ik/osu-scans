@@ -115,7 +115,7 @@ pub fn zero_reason(
     let shown = if include_all { lost_total } else { lost_ranked };
     if lost_total == 0 {
         return Some(match before_cutoff? {
-            0 => "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            0 => "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores. osu!lazer never deleted any"
                 .to_owned(),
             1 => "No lost plays among your 1 osu!stable replay from before 9 October 2024".to_owned(),
             count => format!("No lost plays among your {count} osu!stable replays from before 9 October 2024"),
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(
             empty(Some(0), 0, Some(0)).zero_reason().as_deref(),
             Some(
-                "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+                "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores. osu!lazer never deleted any"
             )
         );
     }

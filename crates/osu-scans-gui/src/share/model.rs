@@ -807,7 +807,7 @@ mod tests {
         scan.before_cutoff = Some(0);
         assert_eq!(
             lost_empty_text(&scan),
-            "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores. osu!lazer never deleted any"
         );
         scan.before_cutoff = Some(812);
         assert_eq!(

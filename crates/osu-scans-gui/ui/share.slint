@@ -392,9 +392,12 @@ component Rows inherits Rectangle {
     in property <string> empty-text;
     height: max(root.rows.length, 1) * 64px;
     if root.rows.length == 0: Text {
+        x: 24px;
+        width: parent.width - 48px;
         text: root.empty-text;
         color: T.k2;
         font-size: 18px;
+        wrap: word-wrap;
         horizontal-alignment: center;
         vertical-alignment: center;
     }

@@ -352,7 +352,7 @@ pub fn render_images(
     lost.set_art(share_art(&art));
     lost.set_mods_width(mods_width(&rows));
     lost.set_rows(items(&rows, prepared, &art));
-    lost.set_empty_text(lost_empty_text(scan).into());
+    lost.set_empty_text(lost_empty_text(scan).replace(". ", ".\n").into());
     lost.set_backdrop(wide_backdrop(lost.get_image_height()));
     lost.set_backdrop_height(backdrop_height(lost.get_image_height()));
     lost.set_nick(SharedString::from(scan.player_name.as_str()));

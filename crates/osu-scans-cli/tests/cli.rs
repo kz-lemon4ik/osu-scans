@@ -249,7 +249,7 @@ fn an_empty_osu_folder_lists_no_lost_plays() {
     assert!(log.contains("total"));
     assert!(
         log.contains(
-            "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores"
+            "No osu!stable replays from before 9 October 2024, when osu! stopped deleting beaten scores. osu!lazer never deleted any"
         ),
         "{log}"
     );
