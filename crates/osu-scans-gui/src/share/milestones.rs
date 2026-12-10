@@ -621,6 +621,10 @@ fn dots(
         .collect()
 }
 
+fn lazer_box(x: f64, height: f64) -> LabelBox {
+    (x + 2.0, height - 21.0, x + 56.0, height - 3.0)
+}
+
 fn label_box(center: f64, top: f64, width: f64) -> LabelBox {
     (
         center - width / 2.0,
@@ -850,10 +854,16 @@ pub fn chart_in(
     };
     let (firsts, again) = (&inside(firsts), &inside(again));
     let line = |x: f64| curve.y_at(x);
+    let first_lazer = timeline
+        .first_lazer
+        .filter(|time| (start..=end).contains(time));
     let mut taken = Taken {
         above: Vec::new(),
         below: Vec::new(),
-        boxes: Vec::new(),
+        boxes: first_lazer
+            .map(|time| lazer_box(vx(time), height))
+            .into_iter()
+            .collect(),
         dots: dots(firsts, again, &at),
         line: &line,
         start: LEFT,
@@ -892,9 +902,7 @@ pub fn chart_in(
         })
         .collect();
     let shown = stats(timeline)?;
-    let lazer = timeline
-        .first_lazer
-        .filter(|time| (start..=end).contains(time))
+    let lazer = first_lazer
         .map(|time| Mark {
             x: vx(time) as f32,
             y: 0.0,
@@ -1287,6 +1295,27 @@ mod tests {
                 .lazer
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_label_that_would_lie_on_the_lazer_label_goes_to_another_side() {
+        let (x, height, width) = (300.0, 220.0, 45.0);
+        let line = |_: f64| 0.0;
+        let placed = |boxes: Vec<super::LabelBox>| {
+            let mut taken = super::Taken {
+                above: vec![(x, width)],
+                below: Vec::new(),
+                boxes,
+                dots: Vec::new(),
+                line: &line,
+                start: super::LEFT,
+                end: 900.0,
+            };
+            super::place(&mut taken, (x, height - 30.0), width, height)
+        };
+        assert_eq!(placed(Vec::new()), Some(Side::Below));
+        let side = placed(vec![super::lazer_box(x, height)]).unwrap();
+        assert_ne!(side, Side::Below);
     }
 
     #[test]
