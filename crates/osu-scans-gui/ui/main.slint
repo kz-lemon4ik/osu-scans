@@ -282,27 +282,6 @@ export component MainWindow inherits Window {
                     size: root.tile-size;
                     two-columns: root.two-columns;
                 }
-                if !root.compact: Rectangle { height: 12px; }
-                if !root.compact: HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    VerticalLayout {
-                        alignment: center;
-                        Image {
-                            width: 15px;
-                            height: 15px;
-                            source: @image-url("../assets/i-cloud-down.svg");
-                            colorize: T.meta;
-                            image-fit: contain;
-                        }
-                    }
-                    Text {
-                        text: "Restore maps comes in 7.27.2";
-                        color: T.meta;
-                        font-size: T.text-small;
-                        vertical-alignment: center;
-                    }
-                }
                 Rectangle { vertical-stretch: 1; }
             }
             if !root.two-columns: Rectangle { horizontal-stretch: 1; }

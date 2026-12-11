@@ -88,14 +88,7 @@ fn the_tiles_stay_inside_the_shortest_window_before_login() {
         });
     }
 
-    let next = ElementHandle::find_by_accessible_label(&window, "Restore maps comes in 7.27.2")
-        .next()
-        .map(|line| line.absolute_position().y + line.size().height);
-    assert!(
-        next.is_none_or(|bottom| bottom <= height as f32),
-        "{next:?}"
-    );
-    for label in ["Milestones", "Unranked PP", "Lost scores"] {
+    for label in ["Milestones", "Unranked PP", "Lost scores", "Restore maps"] {
         let tile = element(&window, label);
         let bottom = tile.absolute_position().y + tile.size().height;
         assert!(
