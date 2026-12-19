@@ -3473,6 +3473,9 @@ mod tests {
     static HOME: Mutex<(usize, Option<TempDir>)> = Mutex::new((0, None));
     static FILES: Mutex<()> = Mutex::new(());
 
+    /// The shared settings lock. A test that reads or writes the settings,
+    /// login or keys files takes it for its whole run, so one test never saves
+    /// over another's file while the other is reading it.
     fn files() -> std::sync::MutexGuard<'static, ()> {
         FILES
             .lock()
@@ -4004,6 +4007,7 @@ mod tests {
 
     #[test]
     fn a_found_player_replaces_the_name_and_is_remembered() {
+        let _files = files();
         let (window, session, _root) = keyless(650.0);
         let state = window.global::<State>();
         state.set_editing_name(true);
@@ -4634,6 +4638,7 @@ mod tests {
 
     #[test]
     fn new_plays_in_the_pictures_view_draw_the_pictures_again() {
+        let _files = files();
         let (window, session, _fixture, _root) = pictures_shown_with_a_missing_renderer(true);
         window.global::<State>().set_scores_pending("20".into());
         session.commit_pending_scores();
@@ -4656,11 +4661,13 @@ mod tests {
 
     #[test]
     fn the_same_plays_in_the_pictures_view_draw_nothing() {
+        let _files = files();
         commit_draws_nothing(true, "10");
     }
 
     #[test]
     fn new_plays_in_the_table_view_draw_nothing() {
+        let _files = files();
         commit_draws_nothing(false, "20");
     }
 
@@ -5116,6 +5123,7 @@ mod tests {
 
     #[test]
     fn the_window_opens_wide_and_comes_back_at_the_size_it_was_left() {
+        let _files = files();
         let (window, session, _root) = session(1100.0);
         let fresh = MainWindow::new().unwrap();
         fresh.show().unwrap();
@@ -6335,6 +6343,7 @@ mod tests {
 
     #[test]
     fn lost_stands_apart_and_swaps_lost_plays_for_the_kept_ones() {
+        let _files = files();
         use osu_scans_core::unranked_pp::Extra;
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
@@ -6442,6 +6451,7 @@ mod tests {
 
     #[test]
     fn the_top_ticks_of_unranked_pp_are_kept_for_the_pictures_and_the_next_start() {
+        let _files = files();
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
         let saved = || setup::load_settings(&setup::config_file().unwrap()).unranked_top;
@@ -6460,6 +6470,7 @@ mod tests {
 
     #[test]
     fn the_pictures_page_ticks_the_same_top_as_the_window() {
+        let _files = files();
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
         let labels = |chips: slint::ModelRc<crate::SourceChip>| {
@@ -6498,6 +6509,7 @@ mod tests {
 
     #[test]
     fn toggled_sources_count_the_top_again_and_stay_for_the_next_scan() {
+        let _files = files();
         let (window, session, _root) = session(650.0);
         let state = window.global::<State>();
         let scan = extras_scan();
