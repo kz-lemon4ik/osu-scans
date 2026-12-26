@@ -135,7 +135,10 @@ impl Score {
         let [great, ok, meh, miss] =
             ["great", "ok", "meh", "miss"].map(|k| f64::from(self.hit_count(k)));
         let total = great + ok + meh + miss;
-        (total > 0.0).then(|| (300.0 * great + 100.0 * ok + 50.0 * meh) / (3.0 * total))
+        if total == 0.0 {
+            return None;
+        }
+        Some((300.0 * great + 100.0 * ok + 50.0 * meh) / (3.0 * total))
     }
 
     pub fn points(&self) -> u32 {
