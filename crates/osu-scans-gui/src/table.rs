@@ -225,6 +225,11 @@ pub fn mod_acronyms(mods: &str) -> Vec<&str> {
     let mut list = Vec::new();
     let mut rest = mods;
     while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("SV2").or_else(|| rest.strip_prefix("V2")) {
+            list.push("SV2");
+            rest = tail;
+            continue;
+        }
         let end = rest
             .char_indices()
             .nth(2)
@@ -1136,10 +1141,12 @@ mod tests {
             lost_ranked: rows.len() - 1,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             lost: rows,
             potential,
+            missing: None,
         }
     }
 

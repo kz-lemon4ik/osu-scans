@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use osu_scans_app::timeline::{SavedEarlier, SavedFirst, SavedSystem, SavedTimeline};
 use osu_scans_core::timeline::{ReworkChange, TimelinePoint, TotalMark};
 use osu_scans_gui::avatar::render_avatar;
-use osu_scans_gui::{MainWindow, State, milestones_panel, timeline_view};
+use osu_scans_gui::{MainWindow, MapItem, State, milestones_panel, timeline_view};
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{
     MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType,
@@ -505,7 +505,102 @@ fn render_history_frames() {
         &dir.join("history-narrow-account.png"),
     );
     state.set_history_view(0);
-    state.set_feature(0);
+    state.set_feature(1);
     state.set_log_open(true);
     draw(&surface, (650.0, 800.0), &dir.join("hub-log.png"));
+    state.set_log_open(false);
+    state.set_maps_ready(true);
+    state.set_maps_count(4);
+    state.set_tile_maps("4".into());
+    state.set_maps_unknown("2 maps can't be restored: deleted or changed on osu!".into());
+    state.set_maps_left(548);
+    state.set_maps_find_button("Continue".into());
+    state.set_maps_lookup("548 maps are left to find.".into());
+    state.set_maps_button("Download 1 set".into());
+    state.set_maps_picked(1);
+    state.set_maps_summary("2 downloaded, 1 already downloaded, 1 can't be downloaded".into());
+    state.set_maps_restart(true);
+    let painted = |hue: u8| {
+        let picture = image::RgbImage::from_fn(900, 250, |x, y| {
+            let across = x as f32 / 900.0;
+            let wave = ((x as f32 / 37.0).sin() * (y as f32 / 23.0).cos() * 40.0) as i32;
+            image::Rgb([
+                (i32::from(hue) + wave).clamp(0, 255) as u8,
+                (90.0 + 120.0 * across) as u8,
+                (230 - wave).clamp(0, 255) as u8,
+            ])
+        });
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        picture
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        slint::Image::from_rgba8(
+            osu_scans_gui::share::rasters::cover_strip(jpeg.get_ref()).unwrap(),
+        )
+    };
+    let row = |set_id: i32, title: &str, plays: &str, state: &str, tone: i32| MapItem {
+        set_id,
+        title: title.into(),
+        plays: plays.into(),
+        state: state.into(),
+        tone,
+        cover: if set_id == 219_763 {
+            slint::Image::default()
+        } else {
+            painted((set_id % 200) as u8)
+        },
+        has_cover: set_id != 219_763,
+        picked: set_id == 219_763,
+        ..Default::default()
+    };
+    state.set_maps(slint::ModelRc::new(slint::VecModel::from(vec![
+        row(
+            1945175,
+            "Mira Sol - Morning Glow",
+            "12 plays",
+            "downloaded",
+            1,
+        ),
+        row(
+            863227,
+            "Kite Harbor - Paper Lanterns",
+            "5 plays",
+            "downloaded",
+            1,
+        ),
+        row(
+            474376,
+            "Oro - Glass Garden",
+            "2 plays",
+            "already downloaded",
+            0,
+        ),
+        row(
+            219763,
+            "Beatmap set 219763",
+            "1 play",
+            "can't be downloaded",
+            2,
+        ),
+    ])));
+    draw(&surface, (650.0, 800.0), &dir.join("hub-maps-tile.png"));
+    state.set_feature(3);
+    draw(&surface, (650.0, 800.0), &dir.join("maps-narrow.png"));
+    draw(&surface, (1400.0, 800.0), &dir.join("maps-wide.png"));
+    state.set_maps_finding(true);
+    state.set_maps_find_summary("120 of 548".into());
+    state.set_maps_find_progress(0.22);
+    state.set_maps_restart(false);
+    draw(
+        &surface,
+        (1400.0, 800.0),
+        &dir.join("maps-wide-finding.png"),
+    );
+    state.set_has_results(false);
+    state.set_maps_ready(false);
+    draw(
+        &surface,
+        (1400.0, 800.0),
+        &dir.join("maps-wide-no-scan.png"),
+    );
 }

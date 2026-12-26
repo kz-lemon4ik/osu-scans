@@ -34,6 +34,7 @@ export component ScoreSheet inherits Rectangle {
     }
     background: #000000.with-alpha(0.69 * root.shown);
     TouchArea {
+        scroll-event(event) => { return accept; }
         clicked => {
             State.score-open = false;
         }
@@ -47,7 +48,7 @@ export component ScoreSheet inherits Rectangle {
         background: T.card;
         border-width: 2px;
         border-color: T.togb;
-        TouchArea { }
+        TouchArea { scroll-event(event) => { return accept; } }
         card := VerticalLayout {
             padding: 22px;
             spacing: 16px;
@@ -58,7 +59,7 @@ export component ScoreSheet inherits Rectangle {
                 Image {
                     width: parent.width;
                     height: parent.height;
-                    source: State.score-banner;
+                    source: State.fit-score-banner(State.score-banner, round(self.width / 1phx), round(self.height / 1phx));
                     image-fit: cover;
                     accessible-role: image;
                     accessible-label: "Background of the map";
@@ -286,9 +287,16 @@ export component ScoreSheet inherits Rectangle {
                         State.open-score-page(State.score.page);
                     }
                 }
+                if State.restore-target > 0: SecondaryButton {
+                    height: 40px;
+                    text: "Show set";
+                    tip: "Find this set in Missing sets";
+                    sheet: true;
+                    clicked => { State.show-score-set(); }
+                }
                 if State.score.beatmap-id > 0: SecondaryButton {
                     height: 40px;
-                    text: "Open map";
+                    text: State.restore-target > 0 ? "osu! map ↗" : "Open map";
                     sheet: true;
                     clicked => {
                         State.open-beatmap(State.score.beatmap-id);

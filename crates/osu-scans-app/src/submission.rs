@@ -27,6 +27,7 @@ fn sized(scan: &SavedScan, limit: usize) -> Result<(Vec<u8>, usize)> {
     if let Some(top) = sent.potential.as_mut() {
         top.extras_counted = false;
     }
+    sent.missing = None;
     let all = sent.potential.as_ref().map_or(0, |top| top.extras.len());
     let whole = encoded(&sent)?;
     if whole.len() <= limit || all == 0 {
@@ -68,6 +69,7 @@ fn encoded(scan: &SavedScan) -> Result<Vec<u8>> {
 mod tests {
     use osu_scans_core::pp::FORMULA;
 
+    use osu_scans_core::missing::{MissingMaps, MissingSet};
     use osu_scans_core::unranked_pp::Extra;
 
     use super::{MAX_BODY, body, fitted, sized};
@@ -166,9 +168,11 @@ mod tests {
             lost_ranked: 2,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         }
     }
 
@@ -197,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn the_history_and_every_uncounted_play_go_with_the_scan() {
+    fn the_history_and_every_uncounted_play_go_and_the_missing_maps_stay() {
         let mut kept = scan();
         kept.timeline = Some(SavedTimeline {
             made_at: 1_800_000_000,
@@ -229,13 +233,28 @@ mod tests {
             online: Vec::new(),
             extras: vec![extra(1, 300.0), extra(2, 200.0)],
         });
+        kept.missing = Some(MissingMaps {
+            sets: vec![MissingSet {
+                set_id: 7,
+                beatmap_ids: Vec::new(),
+                md5s: vec!["a".repeat(32)],
+                plays: 2,
+            }],
+            unknown: 1,
+            unlisted: Vec::new(),
+            titles: [(7, "Camellia - Ghost".to_owned())].into(),
+            download_disabled: [7].into(),
+        });
         let sent: serde_json::Value = serde_json::from_slice(&body(&kept).unwrap()).unwrap();
-        assert_eq!(sent["scan"], serde_json::to_value(&kept).unwrap());
+        let mut expected = kept.clone();
+        expected.missing = None;
+        assert_eq!(sent["scan"], serde_json::to_value(&expected).unwrap());
         assert_eq!(
             sent["scan"]["timeline"]["formulas"],
             serde_json::json!([8_000.0])
         );
         assert_eq!(sent["scan"]["potential"]["extras"][1]["extra"], "loved");
         assert_eq!(sent["scan"]["potential"]["extras"][1]["pp"], 200.0);
+        assert!(sent["scan"].get("missing").is_none());
     }
 }

@@ -19,6 +19,7 @@ use osu_scans_app::timeline::Profile;
 use osu_scans_app::timings::Timings;
 use osu_scans_core::Scan;
 use osu_scans_core::maps::MapCatalog;
+use osu_scans_core::missing::missing_sets;
 
 use crate::account::lookup_failure;
 use crate::share::rasters::{self, CoverKey, Fetch, HttpFetch, LocalCovers};
@@ -29,6 +30,7 @@ const API_HINT: &str = "add your own API keys";
 const PROGRESS_GAP: Duration = Duration::from_millis(33);
 
 pub struct Job {
+    pub restored: Option<(u32, osu_scans_app::timeline::SavedTimeline)>,
     pub source: Source,
     pub scans_dir: PathBuf,
     pub include_all: bool,
@@ -189,7 +191,7 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
     let result = pipeline::potential_top(
         api,
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &known,
         &mut timings,
@@ -198,7 +200,17 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
     proceed!();
     sink.send(Message::Saving);
     let mut scan = pipeline::saved(&job.source, job.include_all, &player, found, result);
+    if let Some((owner, timeline)) = &job.restored {
+        anyhow::ensure!(
+            *owner == scan.player_id,
+            "Restore belongs to a different player"
+        );
+        scan.restored_timeline = Some(timeline.clone());
+    }
     scan.coverage = pipeline::coverage(&read.scan.replays, &player);
+    let mut missing = missing_sets(&read.scan.replays, &known, &read.osu_dir, &read.songs_dir);
+    map_table::name_sets(&mut missing, job.source.map_table.as_deref());
+    scan.missing = Some(missing);
     let folder = history::save(&job.scans_dir, &scan)?;
     if !sink.send(Message::Finished(Box::new(Finished {
         scan: scan.clone(),
@@ -231,7 +243,7 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
         return Ok(Outcome::Closed);
     }
     proceed!();
-    let local = local_covers(&read.songs_dir, &read.scan, &scan);
+    let local = local_covers(job, &read.osu_dir, &read.songs_dir, &read.scan, &scan);
     create_images(
         job,
         &scan,
@@ -246,6 +258,7 @@ fn execute(job: &Job, api: &mut dyn Api, sink: &dyn Sink) -> Result<Outcome> {
         scan: &read.scan,
         local: &read.local,
         osu: &read.osu_dir,
+        songs: &read.songs_dir,
         player: &player,
         folder: &folder,
     };
@@ -260,6 +273,7 @@ struct Completed<'a> {
     scan: &'a Scan,
     local: &'a MapCatalog,
     osu: &'a Path,
+    songs: &'a Path,
     player: &'a Player,
     folder: &'a Path,
 }
@@ -276,6 +290,7 @@ fn refresh(
         scan,
         local,
         osu,
+        songs,
         player,
         folder,
     } = *finished;
@@ -302,20 +317,36 @@ fn refresh(
     let scores = find(scan, catalog, timings);
     let found = lost(scan, &scores, catalog);
     let known = catalog.with_fallback(local);
-    let result =
-        match pipeline::potential_top(api, player, &scan.replays, &scores, &known, timings, events)
-        {
-            Ok(result) => result,
-            Err(error) if expired(&error) => return Err(error),
-            Err(error) => {
-                events(Event::Log(format!(
-                    "could not rebuild the potential top: {error:#}"
-                )));
-                return Ok(None);
-            }
-        };
+    let result = match pipeline::potential_top(
+        api,
+        player,
+        (osu, &scan.replays),
+        &scores,
+        &known,
+        timings,
+        events,
+    ) {
+        Ok(result) => result,
+        Err(error) if expired(&error) => return Err(error),
+        Err(error) => {
+            events(Event::Log(format!(
+                "could not rebuild the potential top: {error:#}"
+            )));
+            return Ok(None);
+        }
+    };
     let mut updated = pipeline::saved(&job.source, job.include_all, player, found, result);
+    if let Some((owner, timeline)) = &job.restored {
+        anyhow::ensure!(
+            *owner == updated.player_id,
+            "Restore belongs to a different player"
+        );
+        updated.restored_timeline = Some(timeline.clone());
+    }
     updated.coverage = pipeline::coverage(&scan.replays, player);
+    let mut missing = missing_sets(&scan.replays, &known, osu, songs);
+    map_table::name_sets(&mut missing, job.source.map_table.as_deref());
+    updated.missing = Some(missing);
     updated.timeline = pipeline::history(
         osu,
         &scan.replays,
@@ -330,7 +361,15 @@ fn refresh(
     );
     match history::replace(folder, &updated) {
         Ok(()) => {
-            create_images(job, &updated, folder, None, events, &mut HttpFetch::new());
+            let images = local_covers(job, osu, songs, scan, &updated);
+            create_images(
+                job,
+                &updated,
+                folder,
+                Some(&images),
+                events,
+                &mut HttpFetch::new(),
+            );
             Ok(Some(Box::new(Finished {
                 scan: updated,
                 folder: folder.to_path_buf(),
@@ -364,26 +403,51 @@ pub fn render_command(
     command
 }
 
-fn local_covers<'a>(songs: &'a Path, scan: &Scan, saved: &SavedScan) -> LocalCovers<'a> {
-    let maps: HashMap<&str, &Path> = scan
-        .replays
-        .iter()
-        .filter_map(|replay| {
-            let path = replay.beatmap.as_ref()?.path.as_path();
-            path.starts_with(songs)
-                .then_some((replay.header.beatmap_md5.as_str(), path))
-        })
-        .collect();
+fn local_covers(
+    job: &Job,
+    osu: &Path,
+    songs: &Path,
+    scan: &Scan,
+    saved: &SavedScan,
+) -> LocalCovers {
     let mut local = LocalCovers {
-        songs: Some(songs),
+        songs: job.source.stable.then(|| songs.to_owned()),
+        lazer: match &job.source.lazer {
+            pipeline::LazerFolder::Dir(dir) => osu_scans_app::detect::lazer_dir_of(dir),
+            pipeline::LazerFolder::Auto if !job.source.stable => Some(osu.to_owned()),
+            _ => None,
+        },
         maps: HashMap::new(),
     };
+    let stable = |file: &Path| {
+        let path = osu.join(file);
+        (path.starts_with(songs)
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("osu")))
+        .then_some(path)
+    };
+    for map in scan.beatmaps.values() {
+        if let Some(id) = map.metadata.beatmapset_id.filter(|id| *id > 0)
+            && let Some(path) = stable(&map.path)
+        {
+            local
+                .maps
+                .entry(CoverKey::Set(id))
+                .and_modify(|old| {
+                    if path < *old {
+                        old.clone_from(&path)
+                    }
+                })
+                .or_insert(path);
+        }
+    }
     for row in &saved.lost {
-        if let (Some(key), Some(path)) = (
-            CoverKey::of(row.beatmapset_id, &row.beatmap_md5),
-            maps.get(row.beatmap_md5.as_str()),
-        ) {
-            local.maps.entry(key).or_insert_with(|| path.to_path_buf());
+        if let Some(key) = CoverKey::of(row.beatmapset_id, &row.beatmap_md5)
+            && let Some(map) = scan.beatmaps.get(&row.beatmap_md5)
+            && let Some(path) = stable(&map.path)
+        {
+            local.maps.insert(key, path);
         }
     }
     local
@@ -407,12 +471,13 @@ pub fn create_images(
             .unwrap_or_default(),
     };
     if let Some(dir) = cache::covers_dir() {
-        let mut keys = cover_keys(scan, &options);
-        if let Some(timeline) = &scan.timeline {
-            keys.extend(crate::share::milestones::cover_keys(timeline));
-            keys.sort_unstable();
-            keys.dedup();
-        }
+        let keys = cover_keys(scan, &options);
+        let tiles = scan
+            .timeline
+            .as_ref()
+            .map(crate::share::milestones::cover_keys)
+            .unwrap_or_default();
+        let total = rasters::artwork_count(&keys, &tiles);
         let attempt = panic::catch_unwind(AssertUnwindSafe(|| {
             let mut progress = |done, total| {
                 events(Event::Progress {
@@ -421,13 +486,12 @@ pub fn create_images(
                     total,
                 });
             };
-            rasters::covers(&keys, &dir, local, fetch, &mut progress)
+            rasters::artwork(&keys, &tiles, &dir, local, fetch, &mut progress)
         }));
         match attempt {
             Ok(fetched) if fetched.failed > 0 => events(Event::Log(format!(
                 "{} of {} covers could not be used",
-                fetched.failed,
-                keys.len()
+                fetched.failed, total
             ))),
             Ok(_) => {}
             Err(payload) => events(Event::Log(format!(

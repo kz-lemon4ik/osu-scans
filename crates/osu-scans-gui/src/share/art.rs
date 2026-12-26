@@ -21,37 +21,23 @@ pub const GRADES: [(Grade, &[u8]); 8] = [
     (Grade::D, picture!("grades/D.png")),
 ];
 
-pub const MODS: [(&str, &[u8]); 13] = [
-    ("NF", picture!("mods/NF.png")),
-    ("EZ", picture!("mods/EZ.png")),
-    ("TD", picture!("mods/TD.png")),
-    ("HD", picture!("mods/HD.png")),
-    ("HR", picture!("mods/HR.png")),
-    ("SD", picture!("mods/SD.png")),
-    ("DT", picture!("mods/DT.png")),
-    ("NC", picture!("mods/NC.png")),
-    ("HT", picture!("mods/HT.png")),
-    ("FL", picture!("mods/FL.png")),
-    ("SO", picture!("mods/SO.png")),
-    ("PF", picture!("mods/PF.png")),
-    ("CL", picture!("mods/CL.png")),
-];
+macro_rules! mod_icons {
+    ($($name:literal),+ $(,)?) => {
+        pub const MODS: &[(&str, &[u8])] = &[
+            $(($name, include_bytes!(concat!("../../assets/share/mods/", $name, ".png")).as_slice())),+
+        ];
+        pub const MODS_SMALL: &[(&str, &[u8])] = &[
+            $(($name, include_bytes!(concat!("../../assets/share/mods-small/", $name, ".png")).as_slice())),+
+        ];
+    };
+}
 
-pub const MODS_SMALL: [(&str, &[u8]); 13] = [
-    ("NF", picture!("mods-small/NF.png")),
-    ("EZ", picture!("mods-small/EZ.png")),
-    ("TD", picture!("mods-small/TD.png")),
-    ("HD", picture!("mods-small/HD.png")),
-    ("HR", picture!("mods-small/HR.png")),
-    ("SD", picture!("mods-small/SD.png")),
-    ("DT", picture!("mods-small/DT.png")),
-    ("NC", picture!("mods-small/NC.png")),
-    ("HT", picture!("mods-small/HT.png")),
-    ("FL", picture!("mods-small/FL.png")),
-    ("SO", picture!("mods-small/SO.png")),
-    ("PF", picture!("mods-small/PF.png")),
-    ("CL", picture!("mods-small/CL.png")),
-];
+mod_icons!(
+    "EZ", "NF", "HT", "DC", "HR", "SD", "PF", "DT", "NC", "HD", "TC", "FL", "BL", "ST", "AC", "TP",
+    "DA", "CL", "RD", "MR", "AL", "SG", "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "MU",
+    "NS", "MG", "RP", "AS", "FR", "BU", "SY", "DP", "BM", "AT", "CN", "RX", "AP", "SO", "TD",
+    "SV2"
+);
 
 pub const LEMON_SMALL: &[u8] = picture!("lemon-36.png");
 pub const LEMON_LARGE: &[u8] = picture!("lemon-48.png");
@@ -164,9 +150,13 @@ mod tests {
 
     #[test]
     fn every_small_mod_icon_has_its_own_pixels_at_four_fifths_of_the_big_one() {
+        assert_eq!(MODS.len(), 48);
         assert_eq!(MODS_SMALL.len(), MODS.len());
-        for ((big, _), (small, png)) in MODS.iter().zip(MODS_SMALL.iter()) {
+        for ((big, large), (small, png)) in MODS.iter().zip(MODS_SMALL.iter()) {
             assert_eq!(big, small);
+            assert_ne!(crate::view::mod_name(big), *big);
+            let image = buffer(large);
+            assert_eq!((image.width(), image.height()), (60, 42), "{big}");
             let pixels = buffer(png);
             assert_eq!((pixels.width(), pixels.height()), (48, 34), "{small}");
         }

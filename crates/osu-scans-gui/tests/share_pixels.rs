@@ -407,6 +407,7 @@ fn synthetic_scan() -> SavedScan {
         lost_ranked: lost_rows.len(),
         before_cutoff: None,
         timeline: None,
+        restored_timeline: None,
         coverage: None,
         profile: None,
         lost: lost_rows,
@@ -422,6 +423,7 @@ fn synthetic_scan() -> SavedScan {
             online: Vec::new(),
             extras: Vec::new(),
         }),
+        missing: None,
     }
 }
 

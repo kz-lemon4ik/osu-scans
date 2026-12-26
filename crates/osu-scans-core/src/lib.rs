@@ -18,4 +18,4 @@ pub use scan::{
     Folders, ReplayReadError, Scan, ScanError, ScanTimings, ScannedReplay, Stage, UnreadableReplay,
     scan, scan_folders, scan_with,
 };
-pub use songs::LocalBeatmap;
+pub use songs::{LocalBeatmap, installed_maps};

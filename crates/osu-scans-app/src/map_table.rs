@@ -3,6 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use osu_scans_core::files::write_atomic;
 use osu_scans_core::map_table::{FILE_NAME, MapTable};
+use osu_scans_core::missing::MissingMaps;
 
 use crate::updates::Download;
 use crate::{online, setup, shared};
@@ -42,6 +43,20 @@ pub fn note(refresh: &Refresh) -> Option<String> {
         Refresh::Kept => None,
         Refresh::Fetched(count) => Some(format!("the map table was updated: {count} maps")),
         Refresh::Failed(error) => Some(format!("could not update the map table: {error}")),
+    }
+}
+
+pub fn name_sets(missing: &mut MissingMaps, path: Option<&Path>) {
+    if let Some(table) = path.and_then(load) {
+        missing.name(|set| {
+            table
+                .set(set)
+                .filter(|found| !found.title.is_empty())
+                .map(|found| found.title.clone())
+        });
+        missing.mark_download_disabled(|set| {
+            table.set(set).is_some_and(|found| found.download_disabled)
+        });
     }
 }
 
@@ -94,10 +109,12 @@ mod tests {
     use std::path::Path;
 
     use anyhow::{Result, anyhow};
-    use osu_scans_core::map_table::{MapTable, TableMap};
+    use osu_scans_core::map_table::{MapTable, TableMap, TableSet};
     use osu_scans_core::maps::MapStatus;
 
-    use super::{LIMIT, Refresh, load, note, refresh, table_url};
+    use osu_scans_core::missing::{MissingMaps, MissingSet};
+
+    use super::{LIMIT, Refresh, load, name_sets, note, refresh, table_url};
     use crate::pipeline::unix_now;
     use crate::updates::Download;
 
@@ -222,6 +239,39 @@ mod tests {
             );
             assert_eq!(load(&path), Some(table(now - DAY, 9)));
         }
+    }
+
+    #[test]
+    fn missing_sets_take_their_titles_from_the_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("osu-maps.bin");
+        let titled = table(unix_now(), 1).with_sets([(
+            9,
+            TableSet {
+                title: "Kenji Ninuma - DISCO PRINCE".to_owned(),
+                download_disabled: true,
+            },
+        )]);
+        std::fs::write(&path, titled.to_bytes()).unwrap();
+        let set = |set_id: u32| MissingSet {
+            set_id,
+            beatmap_ids: Vec::new(),
+            md5s: vec!["a".repeat(32)],
+            plays: 1,
+        };
+        let mut missing = MissingMaps {
+            sets: vec![set(9), set(10)],
+            ..MissingMaps::default()
+        };
+        name_sets(&mut missing, Some(&dir.path().join("missing.bin")));
+        assert!(missing.titles.is_empty());
+        name_sets(&mut missing, None);
+        assert!(missing.titles.is_empty());
+        name_sets(&mut missing, Some(&path));
+        assert_eq!(missing.title(9), Some("Kenji Ninuma - DISCO PRINCE"));
+        assert_eq!(missing.title(10), None);
+        assert!(missing.is_download_disabled(9));
+        assert!(!missing.is_download_disabled(10));
     }
 
     #[test]

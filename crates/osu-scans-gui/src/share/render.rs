@@ -660,14 +660,11 @@ pub fn prepare(
         .as_ref()
         .map(milestones::cover_keys)
         .unwrap_or_default();
-    let mut keys: Vec<CoverKey> = row_keys.iter().chain(&tile_keys).cloned().collect();
-    keys.sort_unstable();
-    keys.dedup();
     let mut covers_failed = 0;
     let mut strips = HashMap::new();
     let mut tiles = HashMap::new();
     if let Some(dir) = caches.covers.as_deref() {
-        let covers = rasters::covers(&keys, dir, None, fetch, &mut |_, _| {});
+        let covers = rasters::artwork(&row_keys, &tile_keys, dir, None, fetch, &mut |_, _| {});
         covers_failed = covers.failed;
         for (key, bytes) in covers.found {
             if row_keys.contains(&key) {
@@ -713,7 +710,7 @@ pub fn prepare(
         tiles,
         header_avatar,
         badge_avatar,
-        covers_total: keys.len(),
+        covers_total: rasters::artwork_count(&row_keys, &tile_keys),
         covers_failed,
         avatar_error,
     }

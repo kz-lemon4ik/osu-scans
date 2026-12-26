@@ -68,8 +68,11 @@ fn tile(
                 return None;
             };
             kept(true, *set_id, || {
-                let bytes = std::fs::read(covers?.join(format!("{set_id}.jpg"))).ok()?;
-                rasters::cover_tile(&bytes).ok().map(Image::from_rgba8)
+                crate::map_cards::read(covers?, *set_id, |path| {
+                    rasters::cover_tile(&std::fs::read(path).ok()?)
+                        .ok()
+                        .map(Image::from_rgba8)
+                })
             })
         })
         .clone()
@@ -299,10 +302,12 @@ fn sheet_of(sheets: &RefCell<Vec<Sheet>>, play: &MilestonePlay, scale: Scale) ->
 
 pub(crate) fn cover(covers: Option<&Path>, set_id: u32) -> (Image, bool) {
     kept(false, set_id, || {
-        covers
-            .map(|dir| dir.join(format!("{set_id}.jpg")))
-            .filter(|path| path.is_file())
-            .and_then(|path| Image::load_from_path(&path).ok())
+        crate::map_cards::read(covers?, set_id, |path| {
+            if !path.is_file() {
+                return None;
+            }
+            Image::load_from_path(path).ok()
+        })
     })
     .map_or_else(|| (Image::default(), false), |image| (image, true))
 }

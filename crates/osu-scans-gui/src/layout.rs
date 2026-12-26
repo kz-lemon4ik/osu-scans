@@ -72,15 +72,26 @@ pub fn bind(window: &MainWindow) {
         }
     });
     let weak = window.as_weak();
+    let maps = fullscreen.clone();
+    state.on_see_maps(move || {
+        if let Some(window) = weak.upgrade() {
+            maps.borrow_mut().enter(window.window());
+            window.global::<State>().set_feature(3);
+        }
+    });
+    let weak = window.as_weak();
     let leaving = fullscreen.clone();
     state.on_back(move || {
         if let Some(window) = weak.upgrade() {
-            window.global::<State>().set_show_results(false);
-            window.global::<State>().set_feature(1);
+            let state = window.global::<State>();
+            state.set_show_results(false);
+            state.set_feature(1);
             leaving.borrow_mut().leave(window.window());
         }
     });
-    state.on_columns_took_over(move || fullscreen.borrow_mut().forget());
+    state.on_columns_took_over(move || {
+        fullscreen.borrow_mut().forget();
+    });
 }
 
 #[cfg(test)]
@@ -109,6 +120,23 @@ mod tests {
     }
 
     use crate::{MainWindow, State};
+
+    #[test]
+    fn back_leaves_restore_in_one_step_and_remembers_the_selected_tab() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        window.show().unwrap();
+        bind(&window);
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.set_restore_scores_open(true);
+        state.invoke_back();
+        assert_eq!(state.get_feature(), 1);
+        assert!(state.get_restore_scores_open());
+        state.set_feature(2);
+        state.invoke_back();
+        assert_eq!(state.get_feature(), 1);
+    }
 
     #[test]
     fn back_restores_the_size_before_maximize() {
@@ -168,6 +196,23 @@ mod tests {
         assert_eq!(state.get_feature(), 1);
         assert_eq!(window.window().size(), PhysicalSize::new(700, 800));
         assert!(!window.window().is_maximized());
+    }
+
+    #[test]
+    fn maps_open_maximized_and_back_returns_to_the_hub() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        window.show().unwrap();
+        window.window().set_size(LogicalSize::new(700.0, 800.0));
+        bind(&window);
+        let state = window.global::<State>();
+
+        state.invoke_see_maps();
+        assert_eq!(state.get_feature(), 3);
+        assert!(window.window().is_maximized());
+        state.invoke_back();
+        assert_eq!(state.get_feature(), 1);
+        assert_eq!(window.window().size(), PhysicalSize::new(700, 800));
     }
 
     #[test]

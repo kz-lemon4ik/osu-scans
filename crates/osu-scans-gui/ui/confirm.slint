@@ -1,8 +1,12 @@
 import { T } from "theme.slint";
-import { SecondaryButton } from "widgets.slint";
+import { PrimaryButton, SecondaryButton } from "widgets.slint";
 
 export component ConfirmSheet inherits Rectangle {
     in property <string> message;
+    in property <string> destination;
+    in property <bool> single;
+    in property <bool> danger: true;
+    in property <bool> allow-ok: true;
     in property <string> detail;
     in property <string> ok-text;
     callback cancel();
@@ -17,6 +21,7 @@ export component ConfirmSheet inherits Rectangle {
     }
     background: #000000.with-alpha(0.69 * root.shown);
     TouchArea {
+        scroll-event(event) => { return accept; }
         clicked => {
             root.cancel();
         }
@@ -24,13 +29,13 @@ export component ConfirmSheet inherits Rectangle {
     Rectangle {
         opacity: root.shown;
         y: (parent.height - self.height) / 2 + (1 - root.shown) * 12px;
-        width: min(380px, parent.width - 40px);
+        width: min(root.destination != "" ? 458px : 380px, parent.width - 40px);
         height: card.preferred-height;
         border-radius: 12px;
         background: T.card;
         border-width: 2px;
         border-color: T.togb;
-        TouchArea { }
+        TouchArea { scroll-event(event) => { return accept; } }
         card := VerticalLayout {
             padding: 22px;
             spacing: 18px;
@@ -43,6 +48,27 @@ export component ConfirmSheet inherits Rectangle {
                     font-weight: 600;
                     wrap: word-wrap;
                 }
+                if root.destination != "": Text {
+                    text: "Destination";
+                    color: T.k;
+                    font-size: T.text-meta;
+                }
+                if root.destination != "": Rectangle {
+                    background: T.field;
+                    border-radius: 8px;
+                    height: min(136px, path.preferred-height + 22px);
+                    path := Text {
+                        x: 14px;
+                        y: 10px;
+                        width: parent.width - 28px;
+                        height: parent.height - 20px;
+                        text: root.destination;
+                        wrap: char-wrap;
+                        overflow: elide;
+                        font-size: T.text-body;
+                        color: T.lbl;
+                    }
+                }
                 if root.detail != "": Text {
                     text: root.detail;
                     color: T.k2;
@@ -52,7 +78,7 @@ export component ConfirmSheet inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 10px;
-                SecondaryButton {
+                if !root.single: SecondaryButton {
                     height: 40px;
                     horizontal-stretch: 1;
                     preferred-width: 120px;
@@ -62,12 +88,23 @@ export component ConfirmSheet inherits Rectangle {
                         root.cancel();
                     }
                 }
-                SecondaryButton {
+                if root.destination != "": PrimaryButton {
+                    height: 40px;
+                    horizontal-stretch: 1;
+                    preferred-width: 120px;
+                    text-size: T.text-number;
+                    text: root.ok-text;
+                    enabled: root.allow-ok;
+                    sheet: true;
+                    clicked => { root.ok(); }
+                }
+                if root.destination == "": SecondaryButton {
                     height: 40px;
                     horizontal-stretch: 1;
                     preferred-width: 120px;
                     text: root.ok-text;
-                    danger: true;
+                    danger: root.danger;
+                    enabled: root.allow-ok;
                     sheet: true;
                     clicked => {
                         root.ok();

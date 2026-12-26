@@ -156,7 +156,11 @@ pub fn scan_folders(
                     .into_owned()
             };
             let header = read_header(&path);
-            let key = header.as_ref().ok().map(|(header, _)| key_of(header));
+            let key = header
+                .as_ref()
+                .ok()
+                .filter(|(h, _)| h.replay_md5 != osu_formats::scores::RESTORED)
+                .map(|(header, _)| key_of(header));
             replay_ticker.tick();
             (file_name, header, key, in_lazer)
         })
@@ -204,6 +208,7 @@ pub fn scan_folders(
             Ok(_) if key.is_some_and(|key| kept.get(&key) != Some(&index)) => {
                 report.duplicates += 1
             }
+            Ok((header, _)) if header.replay_md5 == osu_formats::scores::RESTORED => continue,
             Ok((header, _)) if header.mode != STANDARD_MODE => report.other_mode += 1,
             Ok((header, _)) if !belongs(&header, &wanted, folders.player_id) => {
                 report.other_player += 1

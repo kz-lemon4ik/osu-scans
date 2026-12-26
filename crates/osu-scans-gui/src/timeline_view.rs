@@ -246,7 +246,7 @@ fn moved_name(play: &Moved, all: &[Moved]) -> String {
 }
 
 pub fn first_label(partial: bool) -> &'static str {
-    if partial { "earliest here" } else { "first" }
+    if partial { "earliest known" } else { "first" }
 }
 
 pub fn coverage_note(coverage: Option<Coverage>, zone: &TimeZone) -> String {

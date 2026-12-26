@@ -92,6 +92,19 @@ struct SavedCatalog<'a> {
     maps: &'a HashMap<String, MapInfo>,
 }
 
+impl MapInfo {
+    pub const fn unknown() -> Self {
+        Self {
+            beatmap_id: None,
+            beatmapset_id: None,
+            status: MapStatus::Unknown,
+            ranked_at: None,
+            outdated: false,
+            checked_at: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapCatalog {
     maps: HashMap<String, MapInfo>,
@@ -192,6 +205,22 @@ impl MapCatalog {
         catalog
     }
 
+    pub fn absorb(&mut self, other: MapCatalog) {
+        self.maps.extend(other.maps);
+    }
+
+    pub fn merge_saved(&mut self, saved: MapCatalog) {
+        for (md5, info) in saved.maps {
+            match self.maps.get_mut(&md5) {
+                Some(mine) if info.checked_at > mine.checked_at => *mine = info,
+                Some(_) => {}
+                None => {
+                    self.maps.insert(md5, info);
+                }
+            }
+        }
+    }
+
     pub fn with_fallback(&self, fallback: &MapCatalog) -> MapCatalog {
         let mut known = self.clone();
         for (md5, uploaded) in &fallback.uploaded {
@@ -260,6 +289,10 @@ pub trait MapSource {
 
     fn lookups(&mut self, md5s: &[String]) -> Result<Vec<Option<FetchedMap>>, Self::Error> {
         md5s.iter().map(|md5| self.lookup(md5)).collect()
+    }
+
+    fn set_name(&self, _set_id: u32) -> Option<String> {
+        None
     }
 }
 
@@ -621,6 +654,69 @@ mod tests {
         assert_eq!(known.get("cccc"), local.get("cccc"));
         assert_eq!(known.len(), 2);
         assert_eq!(checked.len(), 1);
+    }
+
+    #[test]
+    fn merging_a_saved_catalog_keeps_the_newer_check_of_each_map() {
+        let checked = |id: u32, status: MapStatus, at: Option<i64>| MapInfo {
+            checked_at: at,
+            ..info(id, status)
+        };
+        let mut mine = MapCatalog::default();
+        mine.insert("a".to_owned(), checked(1, MapStatus::Ranked, Some(10)));
+        mine.insert("b".to_owned(), checked(2, MapStatus::Unknown, None));
+        let mut saved = MapCatalog::default();
+        saved.insert("a".to_owned(), checked(1, MapStatus::Loved, Some(5)));
+        saved.insert("b".to_owned(), checked(2, MapStatus::Graveyard, Some(7)));
+        saved.insert("c".to_owned(), checked(3, MapStatus::Ranked, None));
+        mine.merge_saved(saved);
+        let statuses: Vec<MapStatus> = ["a", "b", "c"]
+            .iter()
+            .map(|md5| mine.get(md5).unwrap().status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [MapStatus::Ranked, MapStatus::Graveyard, MapStatus::Ranked]
+        );
+    }
+
+    #[test]
+    fn absorbing_a_catalog_takes_all_its_maps() {
+        let mut saved = MapCatalog::default();
+        saved.insert(
+            "a".to_owned(),
+            MapInfo {
+                checked_at: None,
+                ..MapInfo::unknown()
+            },
+        );
+        saved.insert(
+            "b".to_owned(),
+            MapInfo {
+                checked_at: None,
+                ..MapInfo::unknown()
+            },
+        );
+        let mut found = MapCatalog::default();
+        found.insert(
+            "b".to_owned(),
+            MapInfo {
+                checked_at: Some(5),
+                ..MapInfo::unknown()
+            },
+        );
+        found.insert(
+            "c".to_owned(),
+            MapInfo {
+                checked_at: Some(6),
+                ..MapInfo::unknown()
+            },
+        );
+        saved.absorb(found);
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved.get("b").unwrap().checked_at, Some(5));
+        assert_eq!(saved.get("c").unwrap().checked_at, Some(6));
+        assert_eq!(saved.get("a").unwrap().checked_at, None);
     }
 
     #[test]

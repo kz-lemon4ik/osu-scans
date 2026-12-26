@@ -61,6 +61,7 @@ pub struct ScanState {
     pub log: Vec<String>,
     pub waiting: bool,
     pub done: bool,
+    stages: Vec<&'static str>,
     stopping: bool,
     logged_out: bool,
     check_missing: bool,
@@ -70,6 +71,8 @@ pub struct ScanState {
 
 impl ScanState {
     pub fn start(&mut self, check_missing: bool) {
+        self.stages.clear();
+        self.stages.push("start");
         self.phase = Phase::Scanning;
         self.progress = 0.0;
         self.waiting = false;
@@ -88,6 +91,25 @@ impl ScanState {
             Event::CoversReady => {}
             Event::Progress { .. } if self.stopping => {}
             Event::Progress { step, done, total } => {
+                let stage = match step {
+                    Step::Songs => "songs",
+                    Step::Replays => "replays",
+                    Step::MissingMaps => "missing",
+                    Step::Pp => "pp",
+                    Step::Catalog => "catalog",
+                    Step::Refresh => "refresh",
+                    Step::OnlineTop => "top",
+                    Step::Potential => "potential",
+                    Step::Milestones => "milestones",
+                    Step::Covers => "covers",
+                    Step::Images => "images",
+                };
+                if self.stages.last() != Some(&stage) {
+                    self.stages.push(stage);
+                    if self.stages.len() > 4 {
+                        self.stages.remove(0);
+                    }
+                }
                 let mut shown = *done;
                 if matches!(step, Step::Catalog | Step::Refresh) {
                     self.maps = Some((*step, *done, *total));
@@ -191,6 +213,37 @@ impl ScanState {
         if images {
             self.status.push_str(" \u{b7} pictures ready");
         }
+    }
+
+    pub fn failure_report(&self) -> Option<(Vec<&'static str>, &'static str)> {
+        if self.phase != Phase::Failed
+            || self.stages.is_empty()
+            || self.logged_out
+            || self.stopping
+            || self.status == LOGIN_EXPIRED
+        {
+            return None;
+        }
+        let text = self.status.to_ascii_lowercase();
+        let reason = if text.contains("timed out") || text.contains("timeout") {
+            "timeout"
+        } else if text.contains("permission") || text.contains("access denied") {
+            "access"
+        } else if text.contains("no space") || text.contains("disk full") {
+            "disk"
+        } else if text.contains("network")
+            || text.contains("connect")
+            || text.contains("did not answer")
+        {
+            "network"
+        } else if text.contains("not found") || text.contains("no such file") {
+            "missing"
+        } else if text.contains("invalid") || text.contains("corrupt") {
+            "invalid"
+        } else {
+            "failed"
+        };
+        Some((self.stages.clone(), reason))
     }
 
     pub fn fail(&mut self, error: &str, clock: (u8, u8, u8)) {
@@ -305,6 +358,32 @@ mod tests {
             self.apply(event, CLOCK);
             self.status.clone()
         }
+    }
+
+    #[test]
+    fn failure_reports_only_contain_the_last_four_stages_and_an_error_category() {
+        let mut state = ScanState::default();
+        state.start(false);
+        for stage in [
+            Step::Songs,
+            Step::Replays,
+            Step::Replays,
+            Step::Pp,
+            Step::Catalog,
+            Step::Images,
+        ] {
+            state.apply(&progress(stage, 1, 2), CLOCK);
+        }
+        assert!(state.failure_report().is_none());
+        state.fail("permission denied /home/player/token.txt", CLOCK);
+        assert_eq!(
+            state.failure_report(),
+            Some((vec!["replays", "pp", "catalog", "images"], "access"))
+        );
+        state.start(false);
+        assert!(state.failure_report().is_none());
+        state.expired(CLOCK);
+        assert!(state.failure_report().is_none());
     }
 
     #[test]

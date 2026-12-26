@@ -19,9 +19,11 @@ use osu_scans_app::timings::Timings;
 use osu_scans_core::grade::Grade;
 use osu_scans_core::map_table::{MapTable, TableMap, parse_md5};
 use osu_scans_core::maps::{FetchedMap, MapCatalog, MapInfo, MapSource, MapStatus};
-use osu_scans_core::missing::OsuFiles;
+use osu_scans_core::missing::{MissingSet, OsuFiles, missing_sets};
 use osu_scans_core::unranked_pp::Extra;
 use tempfile::TempDir;
+
+static HISTORY_CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const SAMPLE: &[u8] = include_bytes!("fixtures/sample.osu");
 const SAMPLE_MD5: &str = "0b577cbe9bc774600d20cfa17c0aa94c";
@@ -121,6 +123,7 @@ impl Api for Fake {
         }
         Ok(Player {
             id: 7,
+            played_maps: None,
             names: vec![name.to_owned()],
             pp: (!self.bare_player).then_some(1000.0),
             accuracy: (!self.bare_player).then_some(98.0),
@@ -493,7 +496,7 @@ fn potential_merges_the_fake_online_top() {
     let result = potential(
         &mut fake,
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &catalog,
         &mut timings,
@@ -552,7 +555,7 @@ fn a_lost_play_on_a_loved_map_counts_only_with_the_loved_plays() {
     let result = potential(
         &mut fake,
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &catalog,
         &mut timings,
@@ -615,6 +618,54 @@ fn the_map_table_gives_statuses_and_ranking_dates_over_osu_db() {
     assert_eq!((info.beatmap_id, info.beatmapset_id), (Some(7), Some(8)));
     assert!(log_lines(&events).contains(&"the map table knows 1 of the maps you played"));
     assert_eq!(timings.count("map table"), 1);
+}
+
+#[test]
+fn a_map_gone_from_songs_finds_its_set_in_the_map_table_without_asking_osu() {
+    let osu = osu_folder();
+    let dir = osu.path();
+    fs::remove_file(dir.join(SAMPLE_PATH)).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut source = source(dir, None);
+    source.map_table = Some(map_table(
+        work.path(),
+        MapStatus::Ranked,
+        Some(1_600_000_000),
+    ));
+    let tabled = read(&source, None, "", &mut Timings::new(), &mut |_| {}).unwrap();
+    assert!(
+        tabled
+            .scan
+            .replays
+            .iter()
+            .all(|replay| replay.beatmap.is_none())
+    );
+    let missing = missing_sets(
+        &tabled.scan.replays,
+        &tabled.local,
+        &tabled.osu_dir,
+        &tabled.songs_dir,
+    );
+    assert_eq!(
+        missing.sets,
+        [MissingSet {
+            set_id: 8,
+            beatmap_ids: Vec::new(),
+            md5s: vec![SAMPLE_MD5.to_owned()],
+            plays: 2,
+        }]
+    );
+    assert!(missing.unlisted.is_empty());
+    source.map_table = None;
+    let without = read(&source, None, "", &mut Timings::new(), &mut |_| {}).unwrap();
+    let unknown = missing_sets(
+        &without.scan.replays,
+        &without.local,
+        &without.osu_dir,
+        &without.songs_dir,
+    );
+    assert!(unknown.sets.is_empty());
+    assert_eq!(unknown.unlisted.len(), 1);
 }
 
 #[test]
@@ -684,6 +735,7 @@ fn an_osu_db_saved_long_before_the_newest_replay_is_reported() {
 
 #[test]
 fn a_play_made_before_its_map_was_ranked_stays_out_of_the_history() {
+    let _cache = HISTORY_CACHE.lock().unwrap();
     let osu = osu_folder();
     let dir = osu.path();
     let work = tempfile::tempdir().unwrap();
@@ -741,7 +793,7 @@ fn every_play_on_a_loved_map_is_listed_with_its_kind() {
     let result = potential(
         &mut fake,
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &catalog,
         &mut timings,
@@ -778,6 +830,7 @@ fn every_play_on_a_loved_map_is_listed_with_its_kind() {
 
 #[test]
 fn a_scan_builds_its_pp_history_and_keeps_the_rated_pp_for_the_next_one() {
+    let _cache = HISTORY_CACHE.lock().unwrap();
     let osu = osu_folder();
     let dir = osu.path();
     let work = tempfile::tempdir().unwrap();
@@ -906,6 +959,52 @@ fn refresh_is_a_separate_step() {
             .iter()
             .any(|line| line.starts_with("asked again about 1 maps"))
     );
+}
+
+#[test]
+fn a_status_refresh_keeps_maps_saved_to_the_catalog_meanwhile() {
+    let work = tempfile::tempdir().unwrap();
+    let maps = work.path().join("maps.json");
+    let mut catalog = MapCatalog::default();
+    catalog.insert(
+        SAMPLE_MD5.to_owned(),
+        MapInfo {
+            beatmap_id: Some(5),
+            beatmapset_id: None,
+            status: MapStatus::Pending,
+            ranked_at: None,
+            outdated: false,
+            checked_at: None,
+        },
+    );
+    catalog.save(&maps).unwrap();
+    let found_md5 = "f".repeat(32);
+    let mut found = MapCatalog::default();
+    found.insert(
+        found_md5.clone(),
+        MapInfo {
+            beatmap_id: Some(9),
+            beatmapset_id: Some(90),
+            status: MapStatus::Graveyard,
+            ranked_at: None,
+            outdated: false,
+            checked_at: Some(NOW),
+        },
+    );
+    osu_scans_app::sets::save_found(&maps, &found).unwrap();
+    let mut fake = Fake::default();
+    refresh_statuses(
+        Some(&maps),
+        &mut catalog,
+        &mut fake,
+        NOW,
+        &mut Timings::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let set_of = |catalog: &MapCatalog| catalog.get(&found_md5).and_then(|info| info.beatmapset_id);
+    assert_eq!(set_of(&MapCatalog::load(&maps).unwrap()), Some(90));
+    assert_eq!(set_of(&catalog), Some(90));
 }
 
 #[test]
@@ -1123,7 +1222,7 @@ fn potential_refuses_a_player_the_api_gave_no_statistics_for() {
     let error = potential(
         &mut fake,
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &MapCatalog::default(),
         &mut timings,
@@ -1137,6 +1236,7 @@ fn potential_refuses_a_player_the_api_gave_no_statistics_for() {
 fn the_window_and_the_command_line_build_the_same_saved_scan() {
     let player = Player {
         id: 7,
+        played_maps: None,
         names: vec!["Lemon".into(), "OldName".into()],
         pp: Some(1000.0),
         accuracy: Some(98.5),
@@ -1197,6 +1297,7 @@ fn read_maps_scan_progress_to_the_songs_replays_and_pp_steps() {
 fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
     let player = Player {
         id: 7,
+        played_maps: None,
         names: vec!["Lemon".into()],
         pp: Some(1000.0),
         accuracy: Some(98.5),
@@ -1279,6 +1380,7 @@ fn the_saved_scan_counts_what_the_online_top_shows_on_the_map() {
 
 #[test]
 fn a_play_from_the_profile_joins_the_history_when_its_map_is_in_songs() {
+    let _cache = HISTORY_CACHE.lock().unwrap();
     let osu = osu_folder();
     let dir = osu.path();
     let work = tempfile::tempdir().unwrap();

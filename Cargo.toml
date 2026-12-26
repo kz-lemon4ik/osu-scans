@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "7.27.1"
+version = "7.27.2"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -12,3 +12,12 @@ publish = false
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.preview]
+inherits = "release"
+lto = false
+codegen-units = 32
+opt-level = 2
+
+[profile.preview.package.osu-scans-gui]
+debug-assertions = true

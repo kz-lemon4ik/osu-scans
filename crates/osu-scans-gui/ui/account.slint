@@ -404,7 +404,13 @@ component Profile inherits HorizontalLayout {
                     }
                 }
             }
-            if State.logged-in: CardButton {
+            if State.offline-preview: Text {
+                text: "Offline preview";
+                font-size: T.text-body;
+                color: T.k2;
+                vertical-alignment: center;
+            }
+            if State.logged-in && !State.offline-preview: CardButton {
                 text: "My page";
                 icon: @image-url("../assets/i-user.svg");
                 clicked => {

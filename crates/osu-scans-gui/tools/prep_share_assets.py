@@ -17,12 +17,66 @@ GRADES = {
     "A": "A", "B": "B", "C": "C", "D": "D",
 }
 MODS = {
-    "HD": ("hidden", "ff6666", "591e1e"), "HR": ("hard-rock", "ff6666", "591e1e"),
-    "DT": ("double-time", "ff6666", "591e1e"), "NC": ("nightcore", "ff6666", "591e1e"),
-    "FL": ("flashlight", "ff6666", "591e1e"), "SD": ("sudden-death", "ff6666", "591e1e"),
-    "PF": ("perfect", "ff6666", "591e1e"), "EZ": ("easy", "b3ff66", "3c591e"),
-    "NF": ("no-fail", "b3ff66", "3c591e"), "HT": ("half-time", "b3ff66", "3c591e"),
-    "SO": ("spun-out", "66ccff", "1e4659"), "TD": ("touch-device", "ffcc22", "594605"),
+    ("b3ff66", "3c591e"): {
+        "EZ": "easy",
+        "NF": "no-fail",
+        "HT": "half-time",
+        "DC": "daycore",
+    },
+    ("ff6666", "591e1e"): {
+        "HR": "hard-rock",
+        "SD": "sudden-death",
+        "PF": "perfect",
+        "DT": "double-time",
+        "NC": "nightcore",
+        "HD": "hidden",
+        "TC": "traceable",
+        "FL": "flashlight",
+        "BL": "blinds",
+        "ST": "strict-tracking",
+        "AC": "accuracy-challenge",
+    },
+    ("8c66ff", "2c1e59"): {
+        "TP": "target-practice",
+        "DA": "difficulty-adjust",
+        "CL": "classic",
+        "RD": "random",
+        "MR": "mirror",
+        "AL": "alternate",
+        "SG": "single-tap",
+    },
+    ("ff66aa", "591e39"): {
+        "TR": "transform",
+        "WG": "wiggle",
+        "SI": "spin-in",
+        "GR": "grow",
+        "DF": "deflate",
+        "WU": "wind-up",
+        "WD": "wind-down",
+        "BR": "barrel-roll",
+        "AD": "approach-different",
+        "MU": "muted",
+        "NS": "no-scope",
+        "MG": "magnetised",
+        "RP": "repel",
+        "AS": "adaptive-speed",
+        "FR": "freeze-frame",
+        "BU": "bubbles",
+        "SY": "synesthesia",
+        "DP": "depth",
+        "BM": "bloom",
+    },
+    ("66ccff", "1e4659"): {
+        "AT": "autoplay",
+        "CN": "cinema",
+        "RX": "relax",
+        "AP": "autopilot",
+        "SO": "spun-out",
+    },
+    ("ffcc22", "594605"): {
+        "TD": "touch-device",
+        "SV2": "score-v2",
+    },
 }
 WORK = tempfile.TemporaryDirectory(prefix="osu-lsa_svg_")
 atexit.register(WORK.cleanup)
@@ -58,17 +112,19 @@ def rounded(w, h, r, top=True, bottom=True):
 
 
 shutil.rmtree(S, ignore_errors=True)
-for sub in ("grades", "mods"):
+for sub in ("grades", "mods", "mods-small"):
     os.makedirs(f"{S}/{sub}")
 
 for name, file in GRADES.items():
     render(f"{A}/osu-web/GradeSmall-{file}.svg", 96, 48).save(f"{S}/grades/{name}.png")
 
-shape = render(f"{A}/osu-web/mod-icon.svg", 60, 42).getchannel("A")
-for acr, (name, bg, fg) in MODS.items():
-    icon = solid(bg, shape)
-    icon.alpha_composite(solid(fg, render(f"{A}/osu-web/mod-{name}.svg", 60, 42).getchannel("A")))
-    icon.save(f"{S}/mods/{acr}.png")
+for folder, w, h in (("mods", 60, 42), ("mods-small", 48, 34)):
+    shape = render(f"{A}/osu-web/mod-icon.svg", w, h).getchannel("A")
+    for (bg, fg), group in MODS.items():
+        for acr, name in group.items():
+            icon = solid(bg, shape)
+            icon.alpha_composite(solid(fg, render(f"{A}/osu-web/mod-{name}.svg", w, h).getchannel("A")))
+            icon.save(f"{S}/{folder}/{acr}.png")
 
 for name, size in (("i-clock", 11), ("i-trend-down", 12)):
     mask = render(f"{A}/{name}.svg", size * 2, size * 2).getchannel("A")

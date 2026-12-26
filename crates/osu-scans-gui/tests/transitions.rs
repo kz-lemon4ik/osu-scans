@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::ElementHandle;
-use osu_scans_gui::{MainWindow, ScoreRow, SourceChip, State};
+use osu_scans_gui::{MainWindow, MapItem, ScoreRow, SourceChip, State};
 use slint::LogicalPosition;
 use slint::platform::WindowEvent;
 use slint::platform::software_renderer::{
@@ -111,7 +111,7 @@ fn every_change_of_the_window_moves_instead_of_jumping() {
     state.set_history_ready(true);
     state.set_scan_date("3 Sep 2024".into());
     state.set_previews(ModelRc::new(VecModel::from(Vec::new())));
-    let changes: [(&str, Change); 16] = [
+    let changes: [(&str, Change); 18] = [
         ("Milestones over the controls", |s, on| {
             s.set_feature(if on { 2 } else { 1 })
         }),
@@ -145,6 +145,27 @@ fn every_change_of_the_window_moves_instead_of_jumping() {
             s.set_delete_confirm_open(on);
         }),
         ("the terms sheet", |s, on| s.set_terms_open(on)),
+        ("Restore maps over the controls", |s, on| {
+            s.set_feature(if on { 3 } else { 1 })
+        }),
+        ("a map set ticked", |s, on| {
+            s.set_feature(3);
+            s.set_maps_ready(true);
+            s.set_maps_count(1);
+            let item = MapItem {
+                set_id: 77,
+                title: "Beatmap set 77".into(),
+                plays: "3 plays".into(),
+                picked: on,
+                ..MapItem::default()
+            };
+            let shown = s.get_maps();
+            if shown.row_count() == 1 {
+                shown.set_row_data(0, item);
+            } else {
+                s.set_maps(ModelRc::new(VecModel::from(vec![item])));
+            }
+        }),
         ("Potential Top to All plays in Unranked PP", |s, on| {
             s.set_show_results(true);
             s.set_tab(if on { 3 } else { 2 });
@@ -199,7 +220,11 @@ fn every_change_of_the_window_moves_instead_of_jumping() {
         stage.settle();
     }
     stage.widen(1440);
-    let wide: [(&str, Change); 2] = [
+    let wide: [(&str, Change); 3] = [
+        (
+            "Lost scores to Restore maps next to the controls",
+            |s, on| s.set_feature(if on { 3 } else { 1 }),
+        ),
         ("Lost scores to Milestones next to the controls", |s, on| {
             s.set_feature(if on { 2 } else { 1 })
         }),

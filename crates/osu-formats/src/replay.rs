@@ -15,7 +15,7 @@ const INT_ID_VERSION: i32 = 20_121_008;
 const TARGET_PRACTICE: u32 = 1 << 23;
 const OSU_MODE: u8 = 0;
 const MAX_FRAMES_TEXT: usize = 16 * 1024 * 1024;
-const LAZER_VERSION: i32 = 30_000_000;
+pub const LAZER_VERSION: i32 = 30_000_000;
 const LAZER_INFO_VERSION: i32 = 30_000_001;
 const MAX_LAZER_INFO: usize = 1024 * 1024;
 
@@ -137,7 +137,7 @@ impl ReplayHeader {
         Ok(header)
     }
 
-    fn read(r: &mut Reader) -> Result<Self, ReplayError> {
+    pub(crate) fn read(r: &mut Reader) -> Result<Self, ReplayError> {
         Self::read_with_life(r).map(|(header, _)| header)
     }
 
@@ -201,7 +201,7 @@ impl ReplayHeader {
                 .mods
                 .iter()
                 .map(|one| one.acronym.as_str())
-                .filter(|acronym| acronym.len() == 2)
+                .filter(|acronym| acronym.len() == 2 || *acronym == "SV2")
                 .collect(),
             None => self.mods.acronyms(),
         }

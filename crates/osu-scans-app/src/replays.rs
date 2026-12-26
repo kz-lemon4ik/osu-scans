@@ -410,9 +410,11 @@ mod tests {
             lost_ranked: files.len(),
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         }
     }
 

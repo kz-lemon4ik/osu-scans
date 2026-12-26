@@ -577,7 +577,7 @@ fn show_potential(
     let result = pipeline::potential(
         api.as_mut(),
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &catalog,
         timings,
@@ -697,7 +697,7 @@ fn submit(
     let top = pipeline::potential_top(
         api.as_mut(),
         &player,
-        &read.scan.replays,
+        (&read.osu_dir, &read.scan.replays),
         &scores,
         &known,
         timings,
@@ -707,6 +707,14 @@ fn submit(
         setup::config_file().is_some_and(|path| setup::load_settings(&path).include_all);
     let mut scan = pipeline::saved(&from, include_all, &player, found, top);
     scan.coverage = pipeline::coverage(&read.scan.replays, &player);
+    let mut missing = osu_scans_core::missing::missing_sets(
+        &read.scan.replays,
+        &known,
+        &read.osu_dir,
+        &read.songs_dir,
+    );
+    map_table::name_sets(&mut missing, from.map_table.as_deref());
+    scan.missing = Some(missing);
     scan.timeline = pipeline::history(
         &read.osu_dir,
         &read.scan.replays,

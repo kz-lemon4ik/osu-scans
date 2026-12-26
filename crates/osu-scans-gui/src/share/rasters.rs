@@ -2,12 +2,14 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, RgbaImage};
+use osu_scans_app::archives::background_name;
 use osu_scans_core::files::write_atomic;
 use rayon::prelude::*;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -25,7 +27,7 @@ const TILE_BLANK: [u8; 4] = [91, 72, 147, 255];
 pub(crate) const MAX_BYTES: u64 = 5_000_000;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-const COVER_HOST: &str = "https://assets.ppy.sh/beatmaps/";
+pub(crate) const COVER_HOST: &str = "https://assets.ppy.sh/beatmaps/";
 const COVER_WIDTH: u32 = 900;
 const COVER_HEIGHT: u32 = 250;
 const COVER_QUALITY: u8 = 90;
@@ -38,6 +40,10 @@ const MAX_BACKGROUND_ALLOC: u64 = 256 * 1024 * 1024;
 
 pub fn cover_url(set_id: u32) -> String {
     format!("{COVER_HOST}{set_id}/covers/cover.jpg")
+}
+
+pub fn card_url(set_id: u32) -> String {
+    format!("{COVER_HOST}{set_id}/covers/card.jpg")
 }
 
 fn crop_centre(image: &RgbaImage, width: u32, height: u32) -> RgbaImage {
@@ -58,6 +64,26 @@ fn crop_centre(image: &RgbaImage, width: u32, height: u32) -> RgbaImage {
 
 fn into_buffer(image: &RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
     SharedPixelBuffer::clone_from_slice(image.as_raw(), image.width(), image.height())
+}
+
+pub fn fit_score_banner(source: slint::Image, width: i32, height: i32) -> slint::Image {
+    if width <= 0 || height <= 0 {
+        return source;
+    }
+    let (width, height) = (width as u32, height as u32);
+    let Some(buffer) = source.to_rgba8() else {
+        return source;
+    };
+    let (w, h) = (buffer.width(), buffer.height());
+    if w == 0 || h == 0 || (w, h) == (width, height) {
+        return source;
+    }
+    let Some(rgba) = RgbaImage::from_raw(w, h, buffer.as_bytes().to_vec()) else {
+        return source;
+    };
+    let crop = crop_centre(&rgba, width, height);
+    let resized = imageops::resize(&crop, width, height, FilterType::Lanczos3);
+    slint::Image::from_rgba8(into_buffer(&resized))
 }
 
 pub fn cover_strip(jpeg: &[u8]) -> Result<SharedPixelBuffer<Rgba8Pixel>> {
@@ -249,13 +275,43 @@ pub struct Covers {
 }
 
 #[derive(Default)]
-pub struct LocalCovers<'a> {
-    pub songs: Option<&'a Path>,
+pub struct LocalCovers {
+    pub songs: Option<PathBuf>,
+    pub lazer: Option<PathBuf>,
     pub maps: HashMap<CoverKey, PathBuf>,
+}
+
+pub fn artwork_count(rows: &[CoverKey], tiles: &[CoverKey]) -> usize {
+    rows.len() + tiles.iter().filter(|key| !rows.contains(key)).count()
+}
+
+pub fn artwork(
+    rows: &[CoverKey],
+    tiles: &[CoverKey],
+    cache_dir: &Path,
+    local: Option<&LocalCovers>,
+    fetch: &mut dyn Fetch,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Covers {
+    let mut keys: Vec<_> = rows.iter().chain(tiles).cloned().collect();
+    keys.sort_unstable();
+    keys.dedup();
+    load_covers(&keys, rows, cache_dir, local, fetch, progress)
 }
 
 pub fn covers(
     keys: &[CoverKey],
+    cache_dir: &Path,
+    local: Option<&LocalCovers>,
+    fetch: &mut dyn Fetch,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Covers {
+    load_covers(keys, keys, cache_dir, local, fetch, progress)
+}
+
+fn load_covers(
+    keys: &[CoverKey],
+    wide: &[CoverKey],
     cache_dir: &Path,
     local: Option<&LocalCovers>,
     fetch: &mut dyn Fetch,
@@ -274,9 +330,12 @@ pub fn covers(
             progress(done, total);
             continue;
         }
-        let kept = fs::read(key.file(cache_dir))
-            .ok()
-            .filter(|bytes| image::load_from_memory(bytes).is_ok());
+        let kept = match key {
+            CoverKey::Set(id) if !wide.contains(key) => {
+                crate::map_cards::saved_bytes(cache_dir, *id)
+            }
+            _ => read_cover(&key.file(cache_dir)),
+        };
         match kept {
             Some(bytes) => {
                 covers.found.insert(key.clone(), bytes);
@@ -290,24 +349,30 @@ pub fn covers(
         let searched = wanted
             .iter()
             .any(|key| matches!(key, CoverKey::Set(_)) && !local.maps.contains_key(*key));
-        let folders = match local.songs {
-            Some(songs) if searched => set_folders(songs),
-            _ => HashMap::new(),
+        let folders = match local.songs.as_deref() {
+            Some(songs) if searched => indexed_folders(songs),
+            _ => Arc::default(),
         };
         let cut = |key: &CoverKey| {
+            let size = if wide.contains(key) { FULL } else { CARD };
             local
                 .maps
                 .get(key)
-                .and_then(|map| map_cover(map))
+                .and_then(|map| map_cover(map, size))
                 .or_else(|| match key {
-                    CoverKey::Set(set_id) => local_cover(&folders, *set_id),
+                    CoverKey::Set(id) => local_cover(&folders, *id, size)
+                        .or_else(|| lazer_cover(local, cache_dir, *id, size)),
                     CoverKey::Map(_) => None,
                 })
         };
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(LOCAL_THREADS)
-            .build()
-            .ok();
+        let pool = if wanted.len() > 1 {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(LOCAL_THREADS.min(wanted.len()))
+                .build()
+                .ok()
+        } else {
+            None
+        };
         let mut remote = Vec::new();
         for chunk in wanted.chunks(LOCAL_CHUNK) {
             let made: Vec<(&CoverKey, Option<Vec<u8>>)> = match &pool {
@@ -319,7 +384,13 @@ pub fn covers(
             for (key, bytes) in made {
                 match bytes {
                     Some(bytes) => {
-                        if keep(&key.file(cache_dir), &bytes).is_err() {
+                        let saved = match key {
+                            CoverKey::Set(id) if !wide.contains(key) => {
+                                crate::map_cards::save(cache_dir, *id, &bytes)
+                            }
+                            _ => keep(&key.file(cache_dir), &bytes),
+                        };
+                        if saved.is_err() {
                             covers.failed += 1;
                         }
                         covers.found.insert(key.clone(), bytes);
@@ -335,20 +406,32 @@ pub fn covers(
     let mut offline = false;
     for key in wanted {
         if let CoverKey::Set(set_id) = key {
-            let download = || {
-                if offline {
-                    bail!("the network is not answering");
-                }
-                let answer = fetch.get(&cover_url(*set_id));
-                offline = answer.is_err();
-                answer
+            let bytes = if wide.contains(key) {
+                let download = || {
+                    if offline {
+                        bail!("the network is not answering");
+                    }
+                    let answer = fetch.get(&cover_url(*set_id));
+                    offline = answer.is_err();
+                    answer
+                };
+                cached(Some(&key.file(cache_dir)), download)
+            } else {
+                crate::map_cards::resolve(cache_dir, *set_id, || None, fetch, &mut offline)
             };
-            match cached(Some(&key.file(cache_dir)), download) {
+            match bytes {
                 Ok(Some(bytes)) => {
                     covers.found.insert(key.clone(), bytes);
                 }
-                Ok(None) => {}
-                Err(_) => covers.failed += 1,
+                result => {
+                    if wide.contains(key)
+                        && let Some(small) = crate::map_cards::saved_bytes(cache_dir, *set_id)
+                    {
+                        covers.found.insert(key.clone(), small);
+                    } else if result.is_err() {
+                        covers.failed += 1;
+                    }
+                }
             }
         }
         done += 1;
@@ -357,7 +440,66 @@ pub fn covers(
     covers
 }
 
-fn set_folders(songs: &Path) -> HashMap<u32, Vec<PathBuf>> {
+pub(crate) fn read_cover(path: &Path) -> Option<Vec<u8>> {
+    let bytes = fs::read(path).ok()?;
+    image::load_from_memory(&bytes).ok()?;
+    Some(bytes)
+}
+
+type Folders = HashMap<u32, Vec<PathBuf>>;
+
+struct Index {
+    root: PathBuf,
+    modified: std::time::SystemTime,
+    folders: Arc<Folders>,
+}
+
+fn indexed_folders(songs: &Path) -> Arc<Folders> {
+    static INDEX: Mutex<Option<Index>> = Mutex::new(None);
+    let Ok(modified) = fs::metadata(songs).and_then(|m| m.modified()) else {
+        return Arc::default();
+    };
+    let mut index = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(current) = index.as_ref()
+        && current.root == songs
+        && current.modified == modified
+    {
+        return current.folders.clone();
+    }
+    let folders = Arc::new(set_folders(songs));
+    *index = Some(Index {
+        root: songs.to_owned(),
+        modified,
+        folders: folders.clone(),
+    });
+    folders
+}
+
+fn lazer_cover(local: &LocalCovers, cache: &Path, id: u32, size: (u32, u32)) -> Option<Vec<u8>> {
+    let root = local.lazer.as_ref()?;
+    let file = osu_scans_app::archives::lazer_background(cache, root, id)?;
+    if !file.is_file() || !inside(&root.join("files"), &file) {
+        return None;
+    }
+    decode_cover(&file, size)
+}
+
+pub(crate) fn card_lookup<'a>(
+    local: Option<&'a LocalCovers>,
+    cache: &'a Path,
+) -> impl Fn(u32) -> Option<Vec<u8>> + 'a {
+    let folders =
+        LazyLock::new(move || local.and_then(|l| l.songs.as_deref()).map(indexed_folders));
+    move |id| {
+        let local = local?;
+        folders
+            .as_ref()
+            .and_then(|index| local_cover(index, id, CARD))
+            .or_else(|| lazer_cover(local, cache, id, CARD))
+    }
+}
+
+fn set_folders(songs: &Path) -> Folders {
     let mut folders: HashMap<u32, Vec<PathBuf>> = HashMap::new();
     let Ok(entries) = fs::read_dir(songs) else {
         return folders;
@@ -377,21 +519,21 @@ fn set_folders(songs: &Path) -> HashMap<u32, Vec<PathBuf>> {
     folders
 }
 
-fn local_cover(folders: &HashMap<u32, Vec<PathBuf>>, set_id: u32) -> Option<Vec<u8>> {
+fn local_cover(folders: &Folders, set_id: u32, size: (u32, u32)) -> Option<Vec<u8>> {
     folders
         .get(&set_id)?
         .iter()
-        .find_map(|folder| decode_cover(&background_in(folder)?))
+        .find_map(|folder| decode_cover(&background_in(folder)?, size))
 }
 
-fn map_cover(map: &Path) -> Option<Vec<u8>> {
+fn map_cover(map: &Path, size: (u32, u32)) -> Option<Vec<u8>> {
     let folder = map.parent()?;
     let files = listing(folder)?;
     let background = background_of(folder, map, &files).or_else(|| background_in(folder))?;
-    decode_cover(&background)
+    decode_cover(&background, size)
 }
 
-fn decode_cover(background: &Path) -> Option<Vec<u8>> {
+fn decode_cover(background: &Path, size: (u32, u32)) -> Option<Vec<u8>> {
     if fs::metadata(background).ok()?.len() > MAX_BACKGROUND_BYTES {
         return None;
     }
@@ -404,7 +546,7 @@ fn decode_cover(background: &Path) -> Option<Vec<u8>> {
     limits.max_image_height = Some(MAX_BACKGROUND_SIDE);
     limits.max_alloc = Some(MAX_BACKGROUND_ALLOC);
     reader.limits(limits);
-    cut_cover(&reader.decode().ok()?)
+    cut_cover(&reader.decode().ok()?, size)
 }
 
 fn listing(folder: &Path) -> Option<Vec<PathBuf>> {
@@ -467,50 +609,20 @@ fn inside(folder: &Path, file: &Path) -> bool {
     }
 }
 
-pub(crate) fn background_name(map: &str) -> Option<String> {
-    let mut events = false;
-    for line in map.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            events = line.eq_ignore_ascii_case("[Events]");
-            continue;
-        }
-        if !events || line.starts_with("//") {
-            continue;
-        }
-        let mut fields = line.splitn(4, ',');
-        let kind = fields.next().unwrap_or_default().trim();
-        if !(kind == "0" || kind.eq_ignore_ascii_case("Background")) {
-            continue;
-        }
-        if fields.next().map(str::trim) != Some("0") {
-            continue;
-        }
-        let name = fields
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .trim_matches('"')
-            .trim();
-        if !name.is_empty() {
-            return Some(name.to_owned());
-        }
-    }
-    None
-}
+const FULL: (u32, u32) = (COVER_WIDTH, COVER_HEIGHT);
+const CARD: (u32, u32) = (400, 140);
 
-fn cut_cover(picture: &DynamicImage) -> Option<Vec<u8>> {
+fn cut_cover(picture: &DynamicImage, (target_w, target_h): (u32, u32)) -> Option<Vec<u8>> {
     let (width, height) = (picture.width(), picture.height());
     if width == 0 || height == 0 {
         return None;
     }
-    let (crop_width, crop_height) = if u64::from(width) * u64::from(COVER_HEIGHT)
-        > u64::from(height) * u64::from(COVER_WIDTH)
-    {
-        (height * COVER_WIDTH / COVER_HEIGHT, height)
-    } else {
-        (width, width * COVER_HEIGHT / COVER_WIDTH)
-    };
+    let (crop_width, crop_height) =
+        if u64::from(width) * u64::from(target_h) > u64::from(height) * u64::from(target_w) {
+            (height * target_w / target_h, height)
+        } else {
+            (width, width * target_h / target_w)
+        };
     let cover = picture
         .crop_imm(
             (width - crop_width) / 2,
@@ -518,7 +630,7 @@ fn cut_cover(picture: &DynamicImage) -> Option<Vec<u8>> {
             crop_width.max(1),
             crop_height.max(1),
         )
-        .resize_exact(COVER_WIDTH, COVER_HEIGHT, FilterType::Triangle)
+        .resize_exact(target_w, target_h, FilterType::Triangle)
         .to_rgb8();
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, COVER_QUALITY)
@@ -638,7 +750,7 @@ mod tests {
             &[CoverKey::Set(123)],
             cache.path(),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -666,7 +778,7 @@ mod tests {
             &[CoverKey::Set(123)],
             &cache,
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -704,7 +816,7 @@ mod tests {
             &[CoverKey::Set(123)],
             &root.path().join("file").join("covers"),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -728,7 +840,7 @@ mod tests {
             &[CoverKey::Set(321)],
             cache.path(),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -761,7 +873,7 @@ mod tests {
             &[CoverKey::Set(111), CoverKey::Set(222)],
             cache.path(),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -785,7 +897,7 @@ mod tests {
             &[CoverKey::Set(333)],
             cache.path(),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -809,7 +921,7 @@ mod tests {
             &[CoverKey::Set(456), CoverKey::Set(789)],
             cache.path(),
             Some(&LocalCovers {
-                songs: Some(songs.path()),
+                songs: Some(songs.path().to_owned()),
                 ..LocalCovers::default()
             }),
             &mut fetch,
@@ -864,7 +976,8 @@ mod tests {
         );
         let key = CoverKey::of(None, OLD_MD5).unwrap();
         let local = LocalCovers {
-            songs: Some(songs.path()),
+            songs: Some(songs.path().to_owned()),
+            lazer: None,
             maps: HashMap::from([(key.clone(), played(songs.path(), "Old Artist - Old Title"))]),
         };
         let mut fetch = Counting::new(jpeg(900, 250));
@@ -904,7 +1017,8 @@ mod tests {
             Some(("bg.png", png(1920, 1080))),
         );
         let local = LocalCovers {
-            songs: Some(songs.path()),
+            songs: Some(songs.path().to_owned()),
+            lazer: None,
             maps: HashMap::from([(CoverKey::Set(77), played(songs.path(), "Dancing Kung Fu"))]),
         };
         let mut fetch = Counting::new(jpeg(900, 250));
@@ -937,7 +1051,8 @@ mod tests {
             fs::write(folder.join(background), plain(color)).unwrap();
         }
         let local = LocalCovers {
-            songs: Some(songs.path()),
+            songs: Some(songs.path().to_owned()),
+            lazer: None,
             maps: HashMap::from([(
                 CoverKey::Set(12),
                 folder.join("Artist - Title (Mapper) [Hard].osu"),
@@ -1193,5 +1308,118 @@ mod tests {
         let avatar = fetch.get("https://a.ppy.sh/7").unwrap();
         assert!(avatar.is_some());
         assert_eq!(inner.calls, vec!["https://a.ppy.sh/7".to_owned()]);
+    }
+
+    #[test]
+    fn only_wide_export_rows_request_full_art_even_when_shared_with_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fetch = Counting::new(jpeg(400, 140));
+        let keys = [CoverKey::Set(11), CoverKey::Set(12)];
+        let mut calls = Vec::new();
+        let out = super::artwork(
+            &keys[..1],
+            &keys,
+            dir.path(),
+            None,
+            &mut fetch,
+            &mut |i, n| calls.push((i, n)),
+        );
+        assert_eq!(calls, [(1, 2), (2, 2)]);
+        assert_eq!(out.found.len(), 2);
+        assert_eq!(fetch.calls, [cover_url(11), super::card_url(12)]);
+        assert!(dir.path().join("11.jpg").exists());
+        assert!(!dir.path().join("12.jpg").exists());
+        assert!(dir.path().join("cards/12.jpg").exists());
+        let again = super::artwork(&[], &keys, dir.path(), None, &mut fetch, &mut |_, _| {});
+        assert_eq!(again.found.len(), 2);
+        assert_eq!(fetch.calls.len(), 2);
+        fetch.missing.push(cover_url(12));
+        let fallback = super::artwork(&keys, &[], dir.path(), None, &mut fetch, &mut |_, _| {});
+        assert_eq!(fallback.found.len(), 2);
+        assert_eq!(fetch.calls.last(), Some(&cover_url(12)));
+    }
+
+    #[test]
+    fn a_local_card_is_reused_and_the_wide_export_reads_the_original() {
+        let songs = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        songs_with(
+            songs.path(),
+            "44 Song",
+            r#"0,0,"bg.png",0,0"#,
+            Some(("bg.png", png(960, 560))),
+        );
+        let local = LocalCovers {
+            songs: Some(songs.path().to_owned()),
+            ..Default::default()
+        };
+        let mut fetch = Counting::new(Vec::new());
+        let key = [CoverKey::Set(44)];
+        let first = super::artwork(
+            &[],
+            &key,
+            cache.path(),
+            Some(&local),
+            &mut fetch,
+            &mut |_, _| {},
+        );
+        let size = |bytes: &[u8]| {
+            let image = image::load_from_memory(bytes).unwrap();
+            (image.width(), image.height())
+        };
+        assert_eq!(size(&first.found[&key[0]]), (400, 140));
+        assert!(cache.path().join("cards/44.jpg").is_file());
+        let wide = super::artwork(
+            &key,
+            &key,
+            cache.path(),
+            Some(&local),
+            &mut fetch,
+            &mut |_, _| {},
+        );
+        assert_eq!(size(&wide.found[&key[0]]), (900, 250));
+        assert!(fetch.calls.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_full_cover_does_not_hide_a_working_card() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("11.jpg"), b"broken").unwrap();
+        let bytes = jpeg(400, 140);
+        crate::map_cards::save(dir.path(), 11, &bytes).unwrap();
+        let mut fetch = Counting::new(Vec::new());
+        let key = [CoverKey::Set(11)];
+        let result = super::artwork(&[], &key, dir.path(), None, &mut fetch, &mut |_, _| {});
+        assert_eq!(&result.found[&key[0]], &bytes);
+        assert!(fetch.calls.is_empty());
+    }
+
+    #[test]
+    fn score_banners_are_rendered_at_physical_size_without_repeated_columns() {
+        let src = image::RgbaImage::from_fn(400, 140, |x, y| {
+            image::Rgba([(x % 128) as u8 * 2, (y % 128) as u8 * 2, 0, 255])
+        });
+        let original = slint::Image::from_rgba8(super::into_buffer(&src));
+        for (width, height) in [(416, 112), (520, 140), (624, 168), (832, 224)] {
+            let fitted = super::fit_score_banner(original.clone(), width, height);
+            let pixels = fitted.to_rgba8().unwrap();
+            assert_eq!(pixels.width(), width as u32);
+            assert_eq!(pixels.height(), height as u32);
+            let row = &pixels.as_slice()[10..110];
+            assert!(row.windows(2).filter(|pair| pair[0].r == pair[1].r).count() < 10);
+        }
+        let empty = super::fit_score_banner(original.clone(), 0, 0);
+        assert_eq!(empty.size(), original.size());
+    }
+
+    #[test]
+    fn score_banners_keep_the_centre_and_crop_the_edges() {
+        let src = image::RgbaImage::from_fn(900, 250, |_, y| {
+            image::Rgba([if (4..246).contains(&y) { 255 } else { 0 }, 0, 0, 255])
+        });
+        let original = slint::Image::from_rgba8(super::into_buffer(&src));
+        let fitted = super::fit_score_banner(original, 520, 140);
+        let pixels = fitted.to_rgba8().unwrap();
+        assert!(pixels.as_slice().iter().all(|px| px.r > 245));
     }
 }

@@ -450,7 +450,7 @@ pub fn history<F: Formulas>(
     let catalog = with_profile_maps(catalog, profile);
     let mut plays = timeline::plays(osu_dir, &replays, &catalog, formulas, rated, progress);
     for play in &mut plays {
-        play.online = play.id >= local.len();
+        play.online = play.id >= local.len() || replays[play.id].file_name.starts_with("restore/");
         play.lazer = lazer_of(play.id);
     }
     plays.retain(|play| possible.contains(&play.time));

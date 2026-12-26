@@ -41,7 +41,10 @@ pub fn replay_name(path: &Path) -> String {
 }
 
 pub fn replay_path(lazer_dir: &Path, name: &str) -> Option<PathBuf> {
-    let hash = name.strip_prefix(PREFIX)?;
+    file_path(lazer_dir, name.strip_prefix(PREFIX)?)
+}
+
+pub fn file_path(lazer_dir: &Path, hash: &str) -> Option<PathBuf> {
     if hash.len() != HASH_LEN || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }

@@ -340,8 +340,10 @@ mod tests {
             lost_ranked: 0,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile,
+            missing: None,
             potential: Some(PotentialResult {
                 current_pp: 30_000.0,
                 potential_pp: 30_000.0,

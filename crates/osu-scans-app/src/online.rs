@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::pipeline::Api;
 use osu_api::{
     ApiError, Beatmap, Client, Credentials, Http, MonthlyPlaycount, Score, User, UserKey,
@@ -12,6 +14,7 @@ pub const USER_AGENT: &str = concat!("osu-scans/", env!("CARGO_PKG_VERSION"));
 
 pub struct Online {
     client: Client<Http>,
+    names: SetNames,
 }
 
 #[derive(Debug)]
@@ -22,6 +25,7 @@ pub struct Player {
     pub accuracy: Option<f64>,
     pub global_rank: Option<u32>,
     pub playcounts: Vec<MonthPlays>,
+    pub played_maps: Option<u32>,
     pub rank_highest: Option<RankAt>,
     pub rank_before: Option<u32>,
 }
@@ -30,6 +34,7 @@ impl Online {
     pub fn new(credentials: Credentials) -> Self {
         Self {
             client: Client::new(Http::new(USER_AGENT), credentials),
+            names: SetNames::default(),
         }
     }
 
@@ -59,16 +64,19 @@ impl MapSource for Online {
     type Error = ApiError;
 
     fn batch(&mut self, ids: &[u32]) -> Result<Vec<FetchedMap>, ApiError> {
-        Ok(self
-            .client
-            .beatmaps(ids)?
-            .into_iter()
-            .map(fetched)
-            .collect())
+        let found = self.client.beatmaps(ids)?;
+        self.names.learn(&found);
+        Ok(found.into_iter().map(fetched).collect())
     }
 
     fn lookup(&mut self, md5: &str) -> Result<Option<FetchedMap>, ApiError> {
-        Ok(self.client.lookup(md5)?.map(fetched))
+        let found = self.client.lookup(md5)?;
+        self.names.learn(found.as_slice());
+        Ok(found.map(fetched))
+    }
+
+    fn set_name(&self, set_id: u32) -> Option<String> {
+        self.names.of(set_id)
     }
 }
 
@@ -89,6 +97,7 @@ pub(crate) fn player_from(name: &str, user: User) -> Player {
         accuracy: statistics.as_ref().map(|s| s.hit_accuracy),
         global_rank: statistics.and_then(|s| s.global_rank),
         playcounts: months(&user.monthly_playcounts),
+        played_maps: user.beatmap_playcounts_count,
         rank_highest: user.rank_highest.as_ref().and_then(|best| {
             let at: jiff::Timestamp = best.updated_at.parse().ok()?;
             Some(RankAt {
@@ -131,6 +140,26 @@ fn all_names(player: &str, current: String, previous: Vec<String>) -> Vec<String
     names
 }
 
+#[derive(Default)]
+pub(crate) struct SetNames(HashMap<u32, String>);
+
+impl SetNames {
+    pub(crate) fn learn(&mut self, maps: &[Beatmap]) {
+        for map in maps {
+            if let (Some(set_id), Some(name)) = (
+                map.beatmapset_id,
+                map.beatmapset.as_ref().and_then(|set| set.name()),
+            ) {
+                self.0.insert(set_id, name);
+            }
+        }
+    }
+
+    pub(crate) fn of(&self, set_id: u32) -> Option<String> {
+        self.0.get(&set_id).cloned()
+    }
+}
+
 pub(crate) fn fetched(beatmap: Beatmap) -> FetchedMap {
     let ranked_at = beatmap
         .beatmapset
@@ -169,6 +198,7 @@ mod tests {
             username: "Name".into(),
             previous_usernames: Vec::new(),
             statistics,
+            beatmap_playcounts_count: None,
             monthly_playcounts: Vec::new(),
             rank_highest: None,
             rank_history: None,
@@ -196,6 +226,7 @@ mod tests {
             username: "Name".into(),
             previous_usernames: Vec::new(),
             statistics: None,
+            beatmap_playcounts_count: None,
             monthly_playcounts: Vec::new(),
             rank_highest: highest.map(|(rank, at)| osu_api::RankHighest {
                 rank,
@@ -230,6 +261,7 @@ mod tests {
                 username: "Name".into(),
                 previous_usernames: Vec::new(),
                 statistics: None,
+                beatmap_playcounts_count: None,
                 monthly_playcounts: Vec::new(),
                 rank_highest: None,
                 rank_history: None,
@@ -264,6 +296,7 @@ mod tests {
                 username: "Name".into(),
                 previous_usernames: Vec::new(),
                 statistics: None,
+                beatmap_playcounts_count: None,
                 monthly_playcounts: vec![
                     month("2016-08-01", 340),
                     month("not a date", 5),
@@ -296,6 +329,8 @@ mod tests {
             checksum: Some("dd00049a".into()),
             status: "loved".into(),
             beatmapset: Some(Beatmapset {
+                artist: None,
+                title: None,
                 status: "loved".into(),
                 ranked_date: Some("2014-08-05T13:02:24Z".into()),
             }),

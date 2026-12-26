@@ -173,6 +173,7 @@ fn decode(part: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     pub player_id: u32,
+    pub played_maps: Option<u32>,
     pub username: String,
     pub texts: ProfileTexts,
 }
@@ -181,6 +182,7 @@ impl Profile {
     pub fn from_player(player: &Player) -> Self {
         Self {
             player_id: player.id,
+            played_maps: player.played_maps,
             username: player.names.first().cloned().unwrap_or_default(),
             texts: profile_texts(player),
         }
@@ -269,6 +271,7 @@ mod tests {
     fn the_saved_name_is_the_api_username() {
         let player = Player {
             id: 12345,
+            played_maps: None,
             names: vec!["Real Name".into(), "Old Name".into()],
             pp: Some(1.0),
             accuracy: Some(99.0),
@@ -349,6 +352,7 @@ mod tests {
     fn profile_numbers_are_grouped_and_rounded() {
         let player = Player {
             id: 1,
+            played_maps: None,
             names: vec!["Lemon".into()],
             pp: Some(8556.6),
             accuracy: Some(98.3758),
@@ -372,6 +376,7 @@ mod tests {
     fn a_profile_without_statistics_says_unknown_not_zero() {
         let player = Player {
             id: 1,
+            played_maps: None,
             names: vec!["Lemon".into()],
             pp: None,
             accuracy: None,

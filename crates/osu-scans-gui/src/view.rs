@@ -30,32 +30,67 @@ pub fn grade_mark(grade: Grade) -> (i32, &'static str) {
 
 pub fn mod_color(acronym: &str) -> u32 {
     match acronym {
-        "HD" | "DT" | "NC" | "HR" | "FL" | "SD" | "PF" => 0xff6666,
-        "EZ" | "NF" | "HT" => 0xb3ff66,
-        "SO" | "AP" | "RX" => 0x66ccff,
-        "TD" => 0xffcc22,
-        "CL" => 0x8c66ff,
+        "EZ" | "NF" | "HT" | "DC" => 0xb3ff66,
+        "HR" | "SD" | "PF" | "DT" | "NC" | "HD" | "TC" | "FL" | "BL" | "ST" | "AC" => 0xff6666,
+        "TP" | "DA" | "CL" | "RD" | "MR" | "AL" | "SG" => 0x8c66ff,
+        "TR" | "WG" | "SI" | "GR" | "DF" | "WU" | "WD" | "BR" | "AD" | "MU" | "NS" | "MG"
+        | "RP" | "AS" | "FR" | "BU" | "SY" | "DP" | "BM" => 0xff66aa,
+        "AT" | "CN" | "RX" | "AP" | "SO" => 0x66ccff,
+        "TD" | "SV2" => 0xffcc22,
         _ => MOD_FALLBACK,
     }
 }
 
 pub fn mod_name(acronym: &str) -> &str {
     match acronym {
-        "HD" => "Hidden",
-        "DT" => "Double Time",
-        "NC" => "Nightcore",
-        "HR" => "Hard Rock",
-        "FL" => "Flashlight",
-        "SD" => "Sudden Death",
-        "PF" => "Perfect",
         "EZ" => "Easy",
         "NF" => "No Fail",
         "HT" => "Half Time",
-        "SO" => "Spun Out",
-        "AP" => "Autopilot",
+        "DC" => "Daycore",
+        "HR" => "Hard Rock",
+        "SD" => "Sudden Death",
+        "PF" => "Perfect",
+        "DT" => "Double Time",
+        "NC" => "Nightcore",
+        "HD" => "Hidden",
+        "TC" => "Traceable",
+        "FL" => "Flashlight",
+        "BL" => "Blinds",
+        "ST" => "Strict Tracking",
+        "AC" => "Accuracy Challenge",
+        "TP" => "Target Practice",
+        "DA" => "Difficulty Adjust",
+        "CL" => "Classic",
+        "RD" => "Random",
+        "MR" => "Mirror",
+        "AL" => "Alternate",
+        "SG" => "Single Tap",
+        "AT" => "Autoplay",
+        "CN" => "Cinema",
         "RX" => "Relax",
+        "AP" => "Autopilot",
+        "SO" => "Spun Out",
+        "TR" => "Transform",
+        "WG" => "Wiggle",
+        "SI" => "Spin In",
+        "GR" => "Grow",
+        "DF" => "Deflate",
+        "WU" => "Wind Up",
+        "WD" => "Wind Down",
+        "BR" => "Barrel Roll",
+        "AD" => "Approach Different",
+        "MU" => "Muted",
+        "NS" => "No Scope",
+        "MG" => "Magnetised",
+        "RP" => "Repel",
+        "AS" => "Adaptive Speed",
+        "FR" => "Freeze Frame",
+        "BU" => "Bubbles",
+        "SY" => "Synesthesia",
+        "DP" => "Depth",
+        "BM" => "Bloom",
         "TD" => "Touch Device",
-        "CL" => "Classic: played on osu!stable",
+        "SV2" => "Score V2",
         other => other,
     }
 }
@@ -171,7 +206,7 @@ pub fn chips(table: &Table, tab: Tab) -> ModelRc<SourceChip> {
     ModelRc::new(VecModel::from(chips))
 }
 
-fn mod_pills(mods: &str, mark: i32) -> ModelRc<ModPill> {
+pub(crate) fn mod_pills(mods: &str, mark: i32) -> ModelRc<ModPill> {
     let classic = (mark == crate::share::milestones::CLASSIC).then_some("CL");
     let pills: Vec<ModPill> = mod_acronyms(mods)
         .into_iter()
@@ -675,9 +710,11 @@ mod tests {
             lost_ranked: 1,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         scan.potential = Some(osu_scans_app::pipeline::PotentialResult {
             current_pp: 8479.0,
@@ -758,6 +795,8 @@ mod tests {
     #[test]
     fn mods_are_split_in_pairs_and_coloured_by_type() {
         assert_eq!(mod_acronyms("HDDT"), ["HD", "DT"]);
+        assert_eq!(mod_acronyms("HDTCDA"), ["HD", "TC", "DA"]);
+        assert_eq!(mod_acronyms("DTSV2DA"), ["DT", "SV2", "DA"]);
         assert!(mod_acronyms("").is_empty());
         assert_eq!(mod_color("HD"), 0xff6666);
         assert_eq!(mod_color("EZ"), 0xb3ff66);
@@ -823,9 +862,11 @@ mod tests {
             lost_ranked: 0,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         let table = Table::in_zone(&scan, &TimeZone::UTC);
         let shown = row(&table.rows(Tab::Lost)[0]);
@@ -851,8 +892,10 @@ mod tests {
             lost,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
+            missing: None,
             potential: None,
         }
     }
@@ -986,9 +1029,11 @@ mod tests {
             lost_ranked: 1,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         let table = Table::in_zone(&scan, &TimeZone::UTC);
         let marks: Vec<i32> = table
@@ -1020,9 +1065,11 @@ mod tests {
             lost_ranked: 3,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         let table = std::rc::Rc::new(std::cell::RefCell::new(Table::in_zone(
             &scan,
@@ -1080,9 +1127,11 @@ mod tests {
             lost_ranked: 1,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         let table = Table::in_zone(&scan, &TimeZone::UTC);
         let shown = row(&table.rows(Tab::Lost)[0]);
@@ -1111,8 +1160,10 @@ mod tests {
             lost_ranked: 1,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
+            missing: None,
             potential: None,
         };
         Table::in_zone(&scan, &TimeZone::UTC)
@@ -1238,9 +1289,11 @@ mod tests {
             lost_ranked: 0,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         };
         let table = Table::in_zone(
             &scan(vec![with(""), with("HD"), with("HDHRDTFL")]),

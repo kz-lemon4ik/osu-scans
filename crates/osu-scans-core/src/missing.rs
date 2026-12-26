@@ -2,8 +2,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use md5::{Digest, Md5};
 use osu_formats::BeatmapMetadata;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::files::write_atomic;
@@ -33,6 +36,183 @@ pub enum MissingError<E> {
     Source(E),
     #[error("cannot write {}", .path.display())]
     Cache { path: PathBuf, source: io::Error },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingSet {
+    pub set_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beatmap_ids: Vec<u32>,
+    pub md5s: Vec<String>,
+    pub plays: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlistedMap {
+    pub md5: String,
+    pub beatmap_id: Option<u32>,
+    pub plays: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingMaps {
+    pub sets: Vec<MissingSet>,
+    pub unknown: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<UnlistedMap>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<u32, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub download_disabled: BTreeSet<u32>,
+}
+
+impl MissingMaps {
+    pub fn title(&self, set_id: u32) -> Option<&str> {
+        self.titles.get(&set_id).map(String::as_str)
+    }
+
+    pub fn is_download_disabled(&self, set_id: u32) -> bool {
+        self.download_disabled.contains(&set_id)
+    }
+
+    pub fn mark_download_disabled(&mut self, disabled: impl Fn(u32) -> bool) {
+        for set in &self.sets {
+            if disabled(set.set_id) {
+                self.download_disabled.insert(set.set_id);
+            }
+        }
+    }
+
+    pub fn name(&mut self, title: impl Fn(u32) -> Option<String>) {
+        for set in &self.sets {
+            if !self.titles.contains_key(&set.set_id)
+                && let Some(found) = title(set.set_id)
+            {
+                self.titles.insert(set.set_id, found);
+            }
+        }
+    }
+}
+
+pub fn missing_sets(
+    replays: &[ScannedReplay],
+    catalog: &MapCatalog,
+    osu_dir: &Path,
+    songs: &Path,
+) -> MissingMaps {
+    let mut sets: BTreeMap<u32, (BTreeSet<&str>, usize)> = BTreeMap::new();
+    let mut unknown: BTreeMap<&str, (Option<u32>, usize)> = BTreeMap::new();
+    for replay in replays {
+        if replay.file_name.starts_with(crate::lazer_store::PREFIX) {
+            continue;
+        }
+        if replay
+            .beatmap
+            .as_ref()
+            .is_some_and(|beatmap| osu_dir.join(&beatmap.path).starts_with(songs))
+        {
+            continue;
+        }
+        let md5 = replay.header.beatmap_md5.as_str();
+        let info = catalog.get(md5);
+        match info.and_then(|info| info.beatmapset_id) {
+            Some(set_id) => {
+                let (md5s, plays) = sets.entry(set_id).or_default();
+                md5s.insert(md5);
+                *plays += 1;
+            }
+            None => {
+                let hint = info.and_then(|info| info.beatmap_id).or_else(|| {
+                    replay
+                        .beatmap
+                        .as_ref()
+                        .and_then(|beatmap| beatmap.metadata.beatmap_id)
+                });
+                let (id, plays) = unknown.entry(md5).or_default();
+                *id = id.or(hint);
+                *plays += 1;
+            }
+        }
+    }
+    let mut unlisted: Vec<UnlistedMap> = unknown
+        .iter()
+        .filter(|(md5, (id, _))| {
+            catalog
+                .get(md5)
+                .is_none_or(|info| info.checked_at.is_none() || id.is_some())
+        })
+        .map(|(md5, (id, plays))| UnlistedMap {
+            md5: (*md5).to_owned(),
+            beatmap_id: *id,
+            plays: *plays,
+        })
+        .collect();
+    unlisted.sort_by(|a, b| b.plays.cmp(&a.plays).then(a.md5.cmp(&b.md5)));
+    MissingMaps {
+        sets: sorted_sets(
+            sets.into_iter()
+                .map(|(set_id, (md5s, plays))| MissingSet {
+                    set_id,
+                    beatmap_ids: Vec::new(),
+                    md5s: md5s.into_iter().map(str::to_owned).collect(),
+                    plays,
+                })
+                .collect(),
+        ),
+        unknown: unknown.len(),
+        unlisted,
+        titles: BTreeMap::new(),
+        download_disabled: BTreeSet::new(),
+    }
+}
+
+fn sorted_sets(mut sets: Vec<MissingSet>) -> Vec<MissingSet> {
+    sets.sort_by(|a, b| b.plays.cmp(&a.plays).then(a.set_id.cmp(&b.set_id)));
+    sets
+}
+
+pub fn merge_found(missing: &MissingMaps, catalog: &MapCatalog) -> MissingMaps {
+    let mut ids: BTreeMap<u32, Vec<u32>> = missing
+        .sets
+        .iter()
+        .map(|s| (s.set_id, s.beatmap_ids.clone()))
+        .collect();
+    let mut sets: BTreeMap<u32, (BTreeSet<String>, usize)> = missing
+        .sets
+        .iter()
+        .map(|set| (set.set_id, (set.md5s.iter().cloned().collect(), set.plays)))
+        .collect();
+    let mut unlisted = Vec::new();
+    let mut found = 0;
+    for map in &missing.unlisted {
+        let info = catalog.get(&map.md5);
+        match info.and_then(|info| info.beatmapset_id) {
+            Some(set_id) => {
+                let (md5s, plays) = sets.entry(set_id).or_default();
+                md5s.insert(map.md5.clone());
+                *plays += map.plays;
+                found += 1;
+            }
+            None if info.is_some_and(|info| info.checked_at.is_some()) => {}
+            None => unlisted.push(map.clone()),
+        }
+    }
+    MissingMaps {
+        sets: sorted_sets(
+            sets.into_iter()
+                .map(|(set_id, (md5s, plays))| MissingSet {
+                    set_id,
+                    beatmap_ids: ids.remove(&set_id).unwrap_or_default(),
+                    md5s: md5s.into_iter().collect(),
+                    plays,
+                })
+                .collect(),
+        ),
+        unknown: missing.unknown.saturating_sub(found),
+        unlisted,
+        titles: missing.titles.clone(),
+        download_disabled: missing.download_disabled.clone(),
+    }
 }
 
 pub fn missing_maps(replays: &[ScannedReplay], catalog: &MapCatalog) -> Vec<String> {
@@ -163,7 +343,7 @@ fn attach(replays: &mut [ScannedReplay], md5: &str, path: &Path, bytes: &[u8]) {
     }
 }
 
-fn md5_hex(bytes: &[u8]) -> String {
+pub fn md5_hex(bytes: &[u8]) -> String {
     hex(Md5::digest(bytes).as_slice())
 }
 
@@ -255,6 +435,263 @@ mod tests {
             beatmap: None,
             pp: None,
         }
+    }
+
+    fn set(md5: &str, beatmapset_id: Option<u32>) -> (String, MapInfo) {
+        (
+            md5.to_owned(),
+            MapInfo {
+                beatmap_id: Some(1),
+                beatmapset_id,
+                status: MapStatus::Ranked,
+                ranked_at: None,
+                outdated: false,
+                checked_at: None,
+            },
+        )
+    }
+
+    fn info(
+        beatmap_id: Option<u32>,
+        beatmapset_id: Option<u32>,
+        checked_at: Option<i64>,
+    ) -> MapInfo {
+        MapInfo {
+            beatmap_id,
+            beatmapset_id,
+            status: if beatmapset_id.is_some() {
+                MapStatus::Ranked
+            } else {
+                MapStatus::Unknown
+            },
+            ranked_at: None,
+            outdated: false,
+            checked_at,
+        }
+    }
+
+    #[test]
+    fn stable_downloads_ignore_replays_stored_in_lazer_even_after_import() {
+        let catalog = MapCatalog::default();
+        let mut imported = replay("imported");
+        imported.file_name = format!("lazer/{}", "a".repeat(64));
+        let check = |rows: &[ScannedReplay]| {
+            missing_sets(rows, &catalog, Path::new("/osu"), Path::new("/osu/Songs"))
+        };
+        assert_eq!(
+            check(std::slice::from_ref(&imported)),
+            super::MissingMaps::default()
+        );
+        let mixed = check(&[imported, replay("stable")]);
+        assert_eq!(mixed.unknown, 1);
+        assert_eq!(mixed.unlisted[0].md5, "stable");
+    }
+
+    #[test]
+    fn maps_worth_a_lookup_are_listed_with_their_plays() {
+        let mut catalog = MapCatalog::default();
+        catalog.insert("imported".into(), info(Some(5), None, None));
+        catalog.insert("not found".into(), info(None, None, Some(100)));
+        catalog.insert("set unknown".into(), info(Some(7), None, Some(100)));
+        let replays = [
+            replay("new"),
+            replay("new"),
+            replay("imported"),
+            replay("not found"),
+            replay("set unknown"),
+        ];
+        let missing = missing_sets(
+            &replays,
+            &catalog,
+            Path::new("/osu"),
+            Path::new("/osu/Songs"),
+        );
+        assert!(missing.sets.is_empty());
+        assert_eq!(missing.unknown, 4);
+        assert_eq!(
+            missing.unlisted,
+            [
+                UnlistedMap {
+                    md5: "new".into(),
+                    beatmap_id: None,
+                    plays: 2,
+                },
+                UnlistedMap {
+                    md5: "imported".into(),
+                    beatmap_id: Some(5),
+                    plays: 1,
+                },
+                UnlistedMap {
+                    md5: "set unknown".into(),
+                    beatmap_id: Some(7),
+                    plays: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn found_sets_join_the_list_and_the_rest_stays_unknown() {
+        let unlisted = |md5: &str, plays: usize| UnlistedMap {
+            md5: md5.into(),
+            beatmap_id: None,
+            plays,
+        };
+        let missing = MissingMaps {
+            sets: vec![MissingSet {
+                set_id: 10,
+                beatmap_ids: Vec::new(),
+                md5s: vec!["a".into()],
+                plays: 1,
+            }],
+            unknown: 4,
+            unlisted: vec![
+                unlisted("x", 2),
+                unlisted("y", 3),
+                unlisted("gone", 1),
+                unlisted("later", 1),
+            ],
+            titles: [(10, "Camellia - Ghost".to_owned())].into(),
+            download_disabled: [10].into(),
+        };
+        let mut catalog = MapCatalog::default();
+        catalog.insert("x".into(), info(Some(1), Some(10), Some(100)));
+        catalog.insert("y".into(), info(Some(2), Some(20), Some(100)));
+        catalog.insert("gone".into(), info(None, None, Some(100)));
+        let merged = merge_found(&missing, &catalog);
+        assert_eq!(
+            merged.sets,
+            [
+                MissingSet {
+                    set_id: 10,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["a".into(), "x".into()],
+                    plays: 3,
+                },
+                MissingSet {
+                    set_id: 20,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["y".into()],
+                    plays: 3,
+                },
+            ]
+        );
+        assert_eq!(merged.unknown, 2);
+        assert_eq!(merged.unlisted, [unlisted("later", 1)]);
+        assert_eq!(merged.title(10), Some("Camellia - Ghost"));
+        assert_eq!(merged.title(20), None);
+        assert!(merged.is_download_disabled(10));
+        assert!(!merged.is_download_disabled(20));
+    }
+
+    #[test]
+    fn sets_are_named_once_and_only_while_they_are_missing() {
+        let mut missing = MissingMaps {
+            sets: vec![
+                MissingSet {
+                    set_id: 10,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["a".into()],
+                    plays: 1,
+                },
+                MissingSet {
+                    set_id: 20,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["b".into()],
+                    plays: 1,
+                },
+            ],
+            titles: [(10, "Kept".to_owned())].into(),
+            ..MissingMaps::default()
+        };
+        missing.name(|set| Some(format!("Set {set}")));
+        missing.mark_download_disabled(|set| set == 20 || set == 30);
+        assert!(!missing.is_download_disabled(10));
+        assert!(missing.is_download_disabled(20));
+        assert!(!missing.is_download_disabled(30));
+        assert_eq!(missing.title(10), Some("Kept"));
+        assert_eq!(missing.title(20), Some("Set 20"));
+        assert_eq!(missing.title(30), None);
+        let saved = serde_json::to_value(MissingMaps::default()).unwrap();
+        assert!(saved.get("titles").is_none());
+        assert!(saved.get("download_disabled").is_none());
+    }
+
+    #[test]
+    fn maps_that_are_not_in_songs_are_grouped_by_their_set() {
+        let songs = Path::new("/osu/Songs");
+        let mut catalog = MapCatalog::default();
+        for (md5, info) in [
+            set("a", Some(10)),
+            set("b", Some(10)),
+            set("c", Some(20)),
+            set("d", None),
+            set("f", Some(30)),
+        ] {
+            catalog.insert(md5, info);
+        }
+        let in_cache = |md5: &str| {
+            let mut played = replay(md5);
+            played.beatmap = Some(LocalBeatmap {
+                path: PathBuf::from("/cache/maps").join(format!("{md5}.osu")),
+                metadata: BeatmapMetadata::default(),
+            });
+            played
+        };
+        let mut in_songs = replay("c");
+        in_songs.beatmap = Some(LocalBeatmap {
+            path: songs.join("20 Artist - Title").join("c.osu"),
+            metadata: BeatmapMetadata::default(),
+        });
+        let replays = [
+            replay("a"),
+            replay("a"),
+            in_cache("b"),
+            in_songs,
+            replay("d"),
+            replay("e"),
+            replay("f"),
+        ];
+        let missing = missing_sets(&replays, &catalog, Path::new("/osu"), songs);
+        assert_eq!(
+            missing.sets,
+            [
+                MissingSet {
+                    set_id: 10,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["a".into(), "b".into()],
+                    plays: 3,
+                },
+                MissingSet {
+                    set_id: 30,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["f".into()],
+                    plays: 1,
+                },
+            ]
+        );
+        assert_eq!(missing.unknown, 2);
+    }
+
+    #[test]
+    fn a_map_in_songs_inside_the_osu_folder_is_not_missing() {
+        let mut catalog = MapCatalog::default();
+        let (md5, info) = set("c", Some(20));
+        catalog.insert(md5, info);
+        let mut in_songs = replay("c");
+        in_songs.beatmap = Some(LocalBeatmap {
+            path: PathBuf::from("Songs")
+                .join("20 Artist - Title")
+                .join("c.osu"),
+            metadata: BeatmapMetadata::default(),
+        });
+        let missing = missing_sets(
+            &[in_songs],
+            &catalog,
+            Path::new("/osu"),
+            Path::new("/osu/Songs"),
+        );
+        assert_eq!(missing, MissingMaps::default());
     }
 
     fn scored(md5: &str, score: u32) -> ScannedReplay {

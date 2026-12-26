@@ -8,8 +8,10 @@ use osu_api::{ApiError, Beatmap, Http, SERVER_URL, Score, Server, Transport, Use
 use osu_scans_core::maps::{FetchedMap, MapSource};
 use osu_scans_core::missing::OsuFiles;
 
-use crate::online::{Player, USER_AGENT, fetched, player_from};
+use crate::online::{Player, SetNames, USER_AGENT, fetched, player_from};
 use crate::pipeline::Api;
+use crate::restore::RestoreSource;
+use crate::session::Session;
 
 const MAX_IDS: usize = 500;
 const MAX_MD5S: usize = 200;
@@ -30,12 +32,62 @@ pub struct Left {
     pub asked: usize,
 }
 
+pub const RESTORE_INTERVAL: Duration = Duration::from_millis(1500);
+
+pub struct SharedRestore {
+    owner: u32,
+    api: Shared,
+}
+
+impl SharedRestore {
+    pub fn new(
+        login: &Session,
+        stop: Arc<AtomicBool>,
+        mut waiting: impl FnMut(u64) + Send + 'static,
+    ) -> Self {
+        Self {
+            owner: login.osu_id,
+            api: Shared::at(&login.server)
+                .with_session(&login.token)
+                .stop_when(stop)
+                .on_wait(move |seconds, _| waiting(seconds)),
+        }
+    }
+}
+
+impl RestoreSource for SharedRestore {
+    fn player_id(&self) -> u32 {
+        self.owner
+    }
+
+    fn capacity(&mut self) -> Result<osu_api::RestoreCapacity, ApiError> {
+        if self.api.stopped() {
+            return Err(ApiError::Cancelled);
+        }
+        self.api.server.restore_estimate(self.owner)
+    }
+
+    fn fetch(&mut self, request: osu_api::RestoreRequest) -> Result<Vec<u8>, ApiError> {
+        if let Some(sent) = self.api.last_restore {
+            while let Some(left) = RESTORE_INTERVAL.checked_sub(sent.elapsed()) {
+                if self.api.stopped() {
+                    return Err(ApiError::Cancelled);
+                }
+                thread::sleep(left.min(Duration::from_millis(100)));
+            }
+        }
+        self.api.restore(self.owner, request)
+    }
+}
+
 pub struct Shared<T = Http> {
     server: Server<T>,
     last_file: Option<Instant>,
+    last_restore: Option<Instant>,
     sleep: Box<dyn FnMut(Duration) + Send>,
     notice: Box<dyn FnMut(u64, Option<Left>) + Send>,
     stop: Option<Arc<AtomicBool>>,
+    names: SetNames,
 }
 
 impl Shared<Http> {
@@ -59,14 +111,21 @@ impl<T: Transport> Shared<T> {
         Self {
             server: Server::new(transport, base),
             last_file: None,
+            last_restore: None,
             sleep: Box::new(thread::sleep),
             notice: Box::new(|_, _| {}),
             stop: None,
+            names: SetNames::default(),
         }
     }
 
     pub fn with_session(mut self, token: &str) -> Self {
         self.server = self.server.with_session(token);
+        self
+    }
+
+    pub fn naming_sets(mut self) -> Self {
+        self.server = self.server.with_names();
         self
     }
 
@@ -84,6 +143,24 @@ impl<T: Transport> Shared<T> {
         self.stop
             .as_ref()
             .is_some_and(|stop| stop.load(Ordering::Relaxed))
+    }
+
+    fn restore(
+        &mut self,
+        owner: u32,
+        request: osu_api::RestoreRequest,
+    ) -> Result<Vec<u8>, ApiError> {
+        let mut idle = Duration::ZERO;
+        loop {
+            if self.stopped() {
+                return Err(ApiError::Cancelled);
+            }
+            self.last_restore = Some(Instant::now());
+            match self.server.restore(owner, request) {
+                Err(ApiError::Busy { retry_after }) => self.wait(&mut idle, retry_after, None)?,
+                result => return result,
+            }
+        }
     }
 
     pub fn account(&mut self, key: UserKey, value: &str) -> Result<Player, ApiError> {
@@ -154,6 +231,7 @@ impl<T: Transport> Shared<T> {
             }
             let pending = pending_ids.len() + pending_md5s.len();
             if pending == 0 {
+                self.names.learn(&found);
                 return Ok(found);
             }
             if pending < remaining {
@@ -220,6 +298,10 @@ impl<T: Transport> MapSource for Shared<T> {
             .iter()
             .map(|md5| found.remove(md5).map(fetched))
             .collect())
+    }
+
+    fn set_name(&self, set_id: u32) -> Option<String> {
+        self.names.of(set_id)
     }
 }
 
@@ -350,6 +432,73 @@ mod tests {
         let slept = sleeps.clone();
         api.sleep = Box::new(move |duration| slept.lock().unwrap().push(duration));
         (api, notices, sleeps)
+    }
+
+    #[test]
+    fn restore_estimate_uses_only_the_signed_in_service() {
+        let fake = Fake::default().answer(
+            200,
+            r#"{"players":2,"per_minute":45,"remaining_today":4300}"#,
+        );
+        let (api, _, _) = shared(&fake);
+        let mut api = api.with_session("sample");
+        let budget = api.server.restore_estimate(7).unwrap();
+        assert_eq!(
+            (budget.players, budget.per_minute, budget.remaining_today),
+            (2, 45, 4300)
+        );
+        assert_eq!(
+            fake.requests(),
+            ["POST https://api.test/api/v1/restore/7/estimate bearer=sample {}"]
+        );
+    }
+
+    #[test]
+    fn restore_paces_the_next_map_from_the_retry() {
+        let fake = Fake::default()
+            .answer(429, r#"{"retry_after":2}"#)
+            .answer(200, "[]");
+        let (api, _, _) = shared(&fake);
+        let retry = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let stamp = retry.clone();
+        let mut api = api.with_session("sample").on_wait(move |_, _| {
+            *stamp.lock().unwrap() = Some(std::time::Instant::now());
+        });
+        api.restore(7, osu_api::RestoreRequest::Maps(0)).unwrap();
+        assert!(api.last_restore.unwrap() >= retry.lock().unwrap().unwrap());
+        assert_eq!(fake.requests().len(), 2);
+    }
+
+    #[test]
+    fn restore_waits_with_the_session_and_stops_before_a_retry() {
+        use osu_api::RestoreRequest;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let fake = Fake::default()
+            .answer(200, "[]")
+            .answer(429, r#"{"retry_after":2}"#);
+        let (api, _, _) = shared(&fake);
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let mut api = api
+            .with_session("sample")
+            .stop_when(stop)
+            .on_wait(move |_, _| signal.store(true, Ordering::Relaxed));
+        assert_eq!(api.restore(7, RestoreRequest::Maps(0)).unwrap(), b"[]");
+        assert!(matches!(
+            api.restore(7, RestoreRequest::Scores(34)),
+            Err(ApiError::Cancelled)
+        ));
+        assert!(matches!(
+            api.restore(7, RestoreRequest::Scores(35)),
+            Err(ApiError::Cancelled)
+        ));
+        assert_eq!(
+            fake.requests(),
+            [
+                "POST https://api.test/api/v1/restore/7/maps/0 bearer=sample {}",
+                "POST https://api.test/api/v1/restore/7/scores/34 bearer=sample {}",
+            ]
+        );
     }
 
     #[test]
@@ -583,6 +732,34 @@ mod tests {
             )]
         );
         assert_eq!(api.lookup_size(), 200);
+    }
+
+    #[test]
+    fn the_names_of_found_sets_are_kept() {
+        let body = |id: u32, set: u32, name: &str| {
+            format!(
+                r#"{{"beatmaps":[{{"id":{id},"beatmapset_id":{set},"checksum":"{id:032x}","status":"graveyard","beatmapset":{{"status":"graveyard","ranked_date":null{name}}}}}],"missing_ids":[],"missing_md5s":[],"pending_ids":[],"pending_md5s":[],"retry_after":null}}"#
+            )
+        };
+        let fake = Fake::default()
+            .answer(
+                200,
+                &body(11, 77, r#","artist":"Camellia","title":"Ghost""#),
+            )
+            .answer(200, &body(12, 78, r#","artist":"Yooh","title":"MariannE""#))
+            .answer(200, &body(13, 79, ""));
+        let mut api = Shared::with_transport(fake.clone(), "https://api.test").naming_sets();
+        api.lookups(&[format!("{:032x}", 11)]).unwrap();
+        api.batch(&[12]).unwrap();
+        api.batch(&[13]).unwrap();
+        assert_eq!(api.set_name(77).as_deref(), Some("Camellia - Ghost"));
+        assert_eq!(api.set_name(78).as_deref(), Some("Yooh - MariannE"));
+        assert_eq!(api.set_name(79), None);
+        assert!(
+            fake.requests()
+                .iter()
+                .all(|request| request.contains(r#""names":true"#))
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::Result;
 use jiff::tz::TimeZone;
 use osu_api::{ApiError, Credentials, Http, Picture, Server, UserKey};
+use osu_scans_app::archives::{self, Fetched, Mirror, Progress, Skip};
 use osu_scans_app::combined::Sources;
 use osu_scans_app::login::{self as loopback, LoginError, PRIVACY_URL, TERMS_URL};
 use osu_scans_app::online::{Online, Player, USER_AGENT};
@@ -21,8 +22,10 @@ use osu_scans_app::setup::{Client, Settings};
 use osu_scans_app::shared::{self, Shared};
 use osu_scans_app::timeline::CoverageKind;
 use osu_scans_app::updates::latest_release;
-use osu_scans_app::{cache, detect, history, keys, replays, setup, submission};
-use slint::{ComponentHandle, LogicalSize, Model, ModelRc, VecModel, Weak};
+use osu_scans_app::{cache, detect, history, keys, replays, sets, setup, submission};
+use osu_scans_core::maps::{FetchedMap, MapCatalog, MapSource};
+use osu_scans_core::missing::{MissingMaps, MissingSet};
+use slint::{ComponentHandle, Image, LogicalSize, Model, ModelExt, ModelRc, VecModel, Weak};
 
 use crate::account::{
     Account, Field, KeysError, Profile, check_fields, keys_error, lookup_failure, parse_account,
@@ -31,6 +34,7 @@ use crate::account::{
 use crate::avatar::{GUEST, avatar_pixels, fetch, render_avatar};
 use crate::clipboard::{Clipboard, Request};
 use crate::log::{clock_now, stamp};
+use crate::map_cards;
 use crate::newest::{load_newest, newest_of_player};
 use crate::previews::{Wanted, picture_tops, plan, render_all, step_target};
 use crate::scan::{
@@ -46,20 +50,27 @@ use crate::share::upload::{self, Choices};
 use crate::table::{Column, Source as PlaySource, Tab, Table, when, when_short};
 use crate::timeline_view::{coverage_note, first_label};
 use crate::update::{self, Outcome};
-use crate::view::{RowsModel, chips, foot, milestone_info, milestone_text, mods_width, score_info};
+use crate::view::{
+    self, RowsModel, chips, foot, milestone_info, milestone_text, mods_width, score_info,
+};
 use crate::worker::{self, Job, Message, Sink};
-use crate::{APP_ID, Chosen, LogEntry, MainWindow, Preview, State, choose_folder, show_path};
+use crate::{
+    APP_ID, Chosen, LogEntry, MainWindow, MapItem, Preview, State, choose_folder, show_path,
+};
 
 const AVATAR_LOGICAL: f32 = 120.0;
 const ROW_HEIGHT: f32 = 64.0;
 const ACCOUNT_SETTINGS: &str = "https://osu.ppy.sh/home/account/edit";
 const BEATMAP_PAGE: &str = "https://osu.ppy.sh/b/";
 const SCORE_PAGE: &str = "https://osu.ppy.sh/scores/";
+const SET_PAGE: &str = "https://osu.ppy.sh/s/";
+const MAP_WORKERS: usize = 2;
 
 #[derive(Clone, Copy)]
 enum Opened {
     Row(usize),
     Milestone(i32),
+    Restored,
 }
 const DEVELOPER_SITE: &str = "https://lemon4ik.kz/";
 const SITE: &str = "https://osu.scans.moe";
@@ -70,7 +81,7 @@ const PICTURES_DONE_FOR: Duration = Duration::from_secs(4);
 const PICTURES_FAILED_FOR: Duration = Duration::from_secs(6);
 const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(150);
 
-type CoverFetcher = Arc<dyn Fn(&[CoverKey], &Path) + Send + Sync>;
+type CoverFetcher = Arc<dyn Fn(&[CoverKey], &Path, &rasters::LocalCovers) + Send + Sync>;
 
 struct Uploading {
     folder: PathBuf,
@@ -97,6 +108,17 @@ struct Session {
     history: RefCell<Option<crate::timeline_view::TimelineView>>,
     history_chart: RefCell<Option<crate::share::milestones::Chart>>,
     chart_width: Cell<f32>,
+    maps: RefCell<Vec<MissingSet>>,
+    missing: RefCell<Option<MissingMaps>>,
+    finder: RefCell<Option<FinderMaker>>,
+    maps_finished: Cell<usize>,
+    mirror: RefCell<MirrorMaker>,
+    unpicked_maps: RefCell<std::collections::HashSet<u32>>,
+    profile_sets: RefCell<std::collections::HashSet<u32>>,
+    stop_downloads: Arc<AtomicBool>,
+    stop_finding: Arc<AtomicBool>,
+    stop_restore: Arc<AtomicBool>,
+    logged_out: Cell<bool>,
     closed: Arc<AtomicBool>,
     cancel: RefCell<Arc<AtomicBool>>,
     login_stop: RefCell<Arc<AtomicBool>>,
@@ -113,7 +135,18 @@ struct Session {
     shown_name: RefCell<String>,
     sheets: RefCell<Vec<crate::milestones_panel::Sheet>>,
     timeline: RefCell<Option<osu_scans_app::timeline::SavedTimeline>>,
+    restored_scores: RefCell<Rc<crate::restore::SavedRows>>,
+    after_restore: Cell<bool>,
+    imports: RefCell<Vec<osu_scans_app::import::Candidate>>,
+    restored_history: RefCell<Option<osu_scans_app::timeline::SavedTimeline>>,
+    visible_sets: Cell<(usize, usize)>,
+    pending_covers: slint::Timer,
+    card_source: Cell<Option<map_cards::Source>>,
+    card_stop: RefCell<Option<Arc<AtomicBool>>>,
+    covers_requested: RefCell<HashSet<u32>>,
+    recent_covers: RefCell<std::collections::VecDeque<(u32, Image)>>,
     profile_rows: RefCell<Vec<osu_scans_app::rows::OnlineRow>>,
+    report_generation: Cell<u64>,
     epoch: Cell<u64>,
     dialog: Arc<AtomicBool>,
     table: Rc<RefCell<Table>>,
@@ -157,6 +190,7 @@ struct Session {
 type Opener = Arc<dyn Fn(&OsStr) -> std::io::Result<()> + Send + Sync>;
 type Revoker = Arc<dyn Fn(Login) + Send + Sync>;
 type Agreer = Arc<dyn Fn(Login) -> Result<(), ApiError> + Send + Sync>;
+type MirrorMaker = Arc<dyn Fn() -> Box<dyn Mirror> + Send + Sync>;
 
 enum Access {
     Keys(Credentials),
@@ -236,14 +270,147 @@ fn changed_chips(
 fn new_in(version: &str) -> Option<&'static str> {
     match version {
         "7.27.1" => Some("Unranked PP and osu!lazer support"),
+        "7.27.2" => Some("Restore maps and scores"),
         _ => None,
     }
 }
 
 fn update_note(version: &str) -> String {
+    if version == "7.27.2" {
+        return "Updated to 7.27.2. Open Restore to find maps and scores.".into();
+    }
     match new_in(version) {
         Some(feature) => format!("Updated to {version}: {feature}, scan again to see them"),
         None => format!("Updated to {version}: a new scan shows everything it brings"),
+    }
+}
+
+fn empty_maps(missing: &MissingMaps) -> &'static str {
+    match (
+        missing.sets.is_empty(),
+        missing.unlisted.len(),
+        missing.unknown,
+    ) {
+        (true, 0, 0) => "Every map you played is in Songs",
+        (true, 0, _) => "Nothing to restore",
+        _ => "",
+    }
+}
+
+fn unknown_maps(missing: &MissingMaps) -> String {
+    match missing.unknown.saturating_sub(missing.unlisted.len()) {
+        0 => String::new(),
+        1 => "1 map can't be restored: deleted or changed on osu!".to_owned(),
+        gone => format!("{gone} maps can't be restored: deleted or changed on osu!"),
+    }
+}
+
+fn lookup_line(missing: &MissingMaps) -> String {
+    match (missing.unlisted.len(), begun(missing)) {
+        (0, _) => String::new(),
+        (1, true) => "1 map is left to find.".to_owned(),
+        (left, true) => format!("{left} maps are left to find."),
+        (1, false) => "1 map you played is not in Songs. Find out if osu! still has it.".to_owned(),
+        (left, false) => {
+            format!("{left} maps you played are not in Songs. Find the ones osu! still has.")
+        }
+    }
+}
+
+fn begun(missing: &MissingMaps) -> bool {
+    missing.unknown > missing.unlisted.len()
+}
+
+#[derive(Debug)]
+pub(crate) enum SetLookup {
+    Stopped,
+    Failed(ApiError),
+}
+
+impl From<ApiError> for SetLookup {
+    fn from(error: ApiError) -> SetLookup {
+        match error {
+            ApiError::Cancelled => SetLookup::Stopped,
+            error => SetLookup::Failed(error),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Ending {
+    Stopped,
+    LogIn,
+    Failed(String),
+}
+
+impl From<SetLookup> for Ending {
+    fn from(error: SetLookup) -> Ending {
+        match error {
+            SetLookup::Stopped => Ending::Stopped,
+            SetLookup::Failed(ApiError::LoginRequired) => Ending::LogIn,
+            SetLookup::Failed(error) => Ending::Failed(error.to_string()),
+        }
+    }
+}
+
+fn keep_answers(
+    path: &Path,
+    folder: Option<&Path>,
+    catalog: &MapCatalog,
+    missing: &MissingMaps,
+) -> Result<()> {
+    sets::save_found(path, catalog)?;
+    if let Some(folder) = folder {
+        let mut scan = history::load(folder)?;
+        scan.missing = Some(missing.clone());
+        history::replace(folder, &scan)?;
+    }
+    Ok(())
+}
+
+pub(crate) struct Stoppable {
+    pub inner: Box<dyn MapSource<Error = ApiError>>,
+    pub stop: Arc<AtomicBool>,
+}
+
+impl Stoppable {
+    fn check(&self) -> Result<(), SetLookup> {
+        if self.stop.load(Ordering::Relaxed) {
+            Err(SetLookup::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl MapSource for Stoppable {
+    type Error = SetLookup;
+
+    fn batch(&mut self, ids: &[u32]) -> Result<Vec<FetchedMap>, SetLookup> {
+        self.check()?;
+        self.inner.batch(ids).map_err(SetLookup::from)
+    }
+
+    fn lookup(&mut self, md5: &str) -> Result<Option<FetchedMap>, SetLookup> {
+        self.check()?;
+        self.inner.lookup(md5).map_err(SetLookup::from)
+    }
+
+    fn batch_size(&self) -> usize {
+        self.inner.batch_size()
+    }
+
+    fn lookup_size(&self) -> usize {
+        self.inner.lookup_size()
+    }
+
+    fn lookups(&mut self, md5s: &[String]) -> Result<Vec<Option<FetchedMap>>, SetLookup> {
+        self.check()?;
+        self.inner.lookups(md5s).map_err(SetLookup::from)
+    }
+
+    fn set_name(&self, set_id: u32) -> Option<String> {
+        self.inner.set_name(set_id)
     }
 }
 
@@ -318,6 +485,24 @@ impl Session {
             history: RefCell::new(None),
             history_chart: RefCell::new(None),
             chart_width: Cell::new(900.0),
+            maps: RefCell::new(Vec::new()),
+            missing: RefCell::new(None),
+            finder: RefCell::new(None),
+            maps_finished: Cell::new(0),
+            unpicked_maps: RefCell::new(std::collections::HashSet::new()),
+            profile_sets: RefCell::default(),
+            stop_downloads: Arc::new(AtomicBool::new(false)),
+            stop_finding: Arc::new(AtomicBool::new(false)),
+            stop_restore: Arc::new(AtomicBool::new(false)),
+            logged_out: Cell::new(false),
+            mirror: RefCell::new(Arc::new(|| -> Box<dyn Mirror> {
+                Box::new(ureq::Agent::from(
+                    ureq::Agent::config_builder()
+                        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+                        .user_agent(USER_AGENT)
+                        .build(),
+                ))
+            })),
             closed: Arc::new(AtomicBool::new(false)),
             cancel: RefCell::new(Arc::new(AtomicBool::new(false))),
             login_stop: RefCell::new(Arc::new(AtomicBool::new(false))),
@@ -334,7 +519,18 @@ impl Session {
             shown_name: RefCell::new(String::new()),
             sheets: RefCell::new(Vec::new()),
             timeline: RefCell::new(None),
+            restored_scores: RefCell::default(),
+            after_restore: Cell::new(false),
+            imports: RefCell::default(),
+            restored_history: RefCell::new(None),
+            visible_sets: Cell::new((0, 0)),
+            pending_covers: slint::Timer::default(),
+            card_source: Cell::new(None),
+            card_stop: RefCell::default(),
+            covers_requested: RefCell::new(HashSet::new()),
+            recent_covers: RefCell::default(),
             profile_rows: RefCell::new(Vec::new()),
+            report_generation: Cell::new(0),
             epoch: Cell::new(0),
             dialog: Arc::new(AtomicBool::new(false)),
         })
@@ -343,6 +539,11 @@ impl Session {
 
 pub fn run_with(prepare: impl FnOnce(&MainWindow)) -> Result<()> {
     let window = MainWindow::new()?;
+    #[cfg(debug_assertions)]
+    window.global::<State>().set_offline_preview(
+        std::env::var("OSU_SCANS_OFFLINE_PREVIEW").as_deref() == Ok("1")
+            && shared::server_url().starts_with("http://127.0.0.1:"),
+    );
     slint::set_xdg_app_id(APP_ID)?;
     #[cfg(target_os = "linux")]
     if let Some(data) = setup::data_home() {
@@ -351,13 +552,27 @@ pub fn run_with(prepare: impl FnOnce(&MainWindow)) -> Result<()> {
     prepare(&window);
     let session = Session::create(&window);
     session.redraws.set(true);
-    *session.cover_fetcher.borrow_mut() = Some(Arc::new(|keys, dir| {
-        rasters::covers(keys, dir, None, &mut HttpFetch::new(), &mut |_, _| {});
-    }));
+    session.card_source.set(Some(|| Box::new(HttpFetch::new())));
+    if !window.global::<State>().get_offline_preview() {
+        *session.cover_fetcher.borrow_mut() = Some(Arc::new(|keys, dir, local| {
+            rasters::artwork(
+                &[],
+                keys,
+                dir,
+                Some(local),
+                &mut HttpFetch::new(),
+                &mut |_, _| {},
+            );
+        }));
+    }
     let closed = session.closed.clone();
     let leaving = session.clone();
     window.window().on_close_requested(move || {
         leaving.remember_size();
+        leaving.stop_downloads.store(true, Ordering::Relaxed);
+        leaving.stop_finding.store(true, Ordering::Relaxed);
+        leaving.stop_restore.store(true, Ordering::Relaxed);
+        leaving.cancel_cards();
         closed.store(true, Ordering::Relaxed);
         slint::CloseRequestResponse::HideWindow
     });
@@ -470,11 +685,26 @@ impl Session {
         self.note_update(known);
     }
 
+    fn forget_restore_view(&self) {
+        let state = self.window.global::<State>();
+        if state.get_restored() || state.get_restore_read() {
+            let saved = state.get_restore_saved();
+            self.clear_restore();
+            state.set_restore_saved(saved);
+        }
+    }
+
     fn choose_client(&self, index: i32) {
         let Some(client) = client_at(index) else {
             return;
         };
         let state = self.window.global::<State>();
+        if state.get_maps_busy() || state.get_busy() {
+            return;
+        }
+        if state.get_client() != index {
+            self.forget_restore_view();
+        }
         state.set_client(index);
         state.set_client_open(false);
         self.change_settings(|settings| settings.client = Some(client));
@@ -512,8 +742,11 @@ impl Session {
 
     fn adopt_login(self: &Rc<Self>, login: Login) {
         let state = self.window.global::<State>();
+        self.dismiss_report();
         self.epoch.set(self.epoch.get() + 1);
+        self.clear_restore();
         self.show_guest();
+        state.set_restore_saved(crate::restore::saved(login.osu_id));
         state.set_logged_in(true);
         state.set_connected(true);
         state.set_editing_name(false);
@@ -564,6 +797,7 @@ impl Session {
     }
 
     fn say(&self, text: &str) {
+        self.dismiss_report();
         let state = self.window.global::<State>();
         state.set_status_failed(false);
         state.set_status_done(false);
@@ -571,6 +805,7 @@ impl Session {
     }
 
     fn complain(&self, text: &str) {
+        self.dismiss_report();
         let state = self.window.global::<State>();
         state.set_status_failed(true);
         state.set_status_done(false);
@@ -828,6 +1063,8 @@ impl Session {
         let session = self.clone();
         state.on_cancel_scan(move || session.cancel_scan());
         let session = self.clone();
+        state.on_report_scan(move || session.report_scan());
+        let session = self.clone();
         state.on_set_tab(move |index| session.show_tab(Tab::from_index(index)));
         let session = self.clone();
         state.on_toggle_source(move |index| session.toggle_source(index));
@@ -853,12 +1090,29 @@ impl Session {
         state.on_copy_row(move |index| session.copy_row(index as usize));
         let session = self.clone();
         state.on_open_score(move |index| session.open_score(index as usize));
+        state.on_fit_score_banner(rasters::fit_score_banner);
+        let session = self.clone();
+        state.on_open_restored(move |index| session.open_restored(index as usize));
+        let session = self.clone();
+        state.on_copy_restored(move |index| session.copy_restored(index as usize));
         let session = self.clone();
         state.on_pick_status(move |status, on| session.pick_status(status, on));
         let session = self.clone();
         state.on_copy_score(move || match session.opened.get() {
             Opened::Row(index) => session.copy_row(index),
             Opened::Milestone(sheet) => session.copy_milestone(sheet),
+            Opened::Restored => {
+                let page = session.window.global::<State>().get_score().page;
+                if let Some(row) = session
+                    .restored_scores
+                    .borrow()
+                    .items
+                    .iter()
+                    .find(|r| r.has_page(page.as_str()))
+                {
+                    session.copy_line(row.copy_text());
+                }
+            }
         });
         let session = self.clone();
         state.on_open_milestone(move |sheet| session.open_milestone(sheet));
@@ -949,6 +1203,68 @@ impl Session {
             session.redraw_history();
         });
         let session = self.clone();
+        state.on_import_scores(move || session.import_scores());
+        let session = self.clone();
+        state.on_download_maps(move || session.download_maps());
+        let session = self.clone();
+        state.on_maps_opened(move || {
+            if !session.window.global::<State>().get_logged_in() {
+                session.visible_maps(0, 16);
+            }
+        });
+        let session = self.clone();
+        state.on_read_saved_results(move || session.read_saved_results());
+        let session = self.clone();
+        state.on_restore(move |local| session.restore_history(local));
+        let session = self.clone();
+        state.on_filter_restore(move || session.filter_restore());
+        let session = self.clone();
+        state.on_sort_restore(move |column| {
+            let state = session.window.global::<State>();
+            let desc = if state.get_restore_sort() == column {
+                !state.get_restore_desc()
+            } else {
+                column != 0
+            };
+            state.set_restore_sort(column);
+            state.set_restore_desc(desc);
+            session.filter_restore();
+        });
+        let session = self.clone();
+        state.on_sort_sets(move || {
+            let state = session.window.global::<State>();
+            state.set_sets_desc(!state.get_sets_desc());
+            session.sort_sets();
+            session.filter_restore();
+        });
+        let session = self.clone();
+        state.on_show_score_set(move || session.show_score_set());
+        let session = self.clone();
+        state.on_review_download(move || session.review_download());
+        let session = self.clone();
+        state.on_choose_history(move |private| session.choose_history(private));
+        let session = self.clone();
+        state.on_visible_maps(move |first, count| {
+            session.visible_maps(first.max(0) as usize, count.max(0) as usize)
+        });
+        let session = self.clone();
+        state.on_find_sets(move || session.find_sets());
+        let session = self.clone();
+        state.on_stop_downloads(move || {
+            session.stop_downloads.store(true, Ordering::Relaxed);
+            session.window.global::<State>().set_maps_stopping(true);
+        });
+        let session = self.clone();
+        state.on_stop_finding(move || session.stop_finding.store(true, Ordering::Relaxed));
+        let session = self.clone();
+        state.on_pick_map(move |set_id, on| session.pick_maps(Some(set_id as u32), on));
+        let session = self.clone();
+        state.on_pick_all_maps(move |on| session.pick_maps(None, on));
+        let session = self.clone();
+        state.on_open_set(move |id| {
+            session.launch("the beatmap set page", format!("{SET_PAGE}{id}").into());
+        });
+        let session = self.clone();
         state.on_open_map(move |id| {
             session.launch("the map page", format!("https://osu.ppy.sh/b/{id}").into());
         });
@@ -990,21 +1306,35 @@ impl Session {
         else {
             return;
         };
-        let keys: Vec<CoverKey> = self
-            .timeline
+        if self.busy() {
+            return;
+        }
+        let history = if self.window.global::<State>().get_private_history() {
+            &self.restored_history
+        } else {
+            &self.timeline
+        };
+        let keys: Vec<CoverKey> = history
             .borrow()
             .as_ref()
             .map(crate::share::milestones::cover_keys)
             .unwrap_or_default()
             .into_iter()
-            .filter(|key| !key.file(&dir).is_file())
+            .filter(|key| match key {
+                CoverKey::Set(id) => {
+                    map_cards::read(&dir, *id, |p| p.is_file().then_some(())).is_none()
+                }
+                CoverKey::Map(_) => false,
+            })
             .collect();
-        if keys.is_empty() || self.busy() {
+        if keys.is_empty() {
             return;
         }
         let weak = self.weak.clone();
+        let library = self.artwork_source();
         thread::spawn(move || {
-            fetcher(&keys, &dir);
+            let local = library();
+            fetcher(&keys, &dir, &local);
             on_ui(&weak, |app| app.refresh_history_covers());
         });
     }
@@ -1156,6 +1486,9 @@ impl Session {
     fn select_scan(self: &Rc<Self>, index: usize) {
         let state = self.window.global::<State>();
         state.set_scans_open(false);
+        if state.get_maps_busy() {
+            return;
+        }
         let Some(entry) = self.entries.borrow().get(index).cloned() else {
             return;
         };
@@ -1163,6 +1496,7 @@ impl Session {
         thread::spawn(move || {
             let loaded = history::load(&entry.folder);
             on_ui(&weak, move |app| match loaded {
+                Ok(_) if app.window.global::<State>().get_maps_busy() => (),
                 Ok(scan) => app.show_scan(index, Some(entry.folder), &scan),
                 Err(error) => app.log(&format!("Could not open the scan: {error:#}")),
             });
@@ -1210,6 +1544,16 @@ impl Session {
         self.show_picks();
         state.set_has_results(true);
         self.show_history(scan);
+        if !self.after_restore.get() {
+            self.show_maps(scan);
+            if let Some(history) = scan.restored_timeline.as_ref() {
+                self.restored_history.replace(Some(history.clone()));
+                state.set_restored_history_available(true);
+            } else {
+                self.restored_history.replace(None);
+                state.set_restored_history_available(false);
+            }
+        }
         self.refresh_shared();
         self.redraw_old_pictures();
         self.show_tab(self.tab.get());
@@ -1471,6 +1815,9 @@ impl Session {
     }
 
     fn publish_after_scan(self: &Rc<Self>) {
+        if self.window.global::<State>().get_offline_preview() {
+            return;
+        }
         let Some(login) = self.sending_login() else {
             return;
         };
@@ -2036,6 +2383,1385 @@ impl Session {
             });
     }
 
+    fn clear_restore(&self) {
+        let state = self.window.global::<State>();
+        self.stop_restore.store(true, Ordering::Relaxed);
+        if state.get_restored() {
+            self.show_missing(None);
+        }
+        self.stop_downloads.store(true, Ordering::Relaxed);
+        for id in self.profile_sets.borrow_mut().drain() {
+            self.unpicked_maps.borrow_mut().remove(&id);
+        }
+        state.set_restored(false);
+        state.set_restore_saved(false);
+        state.set_restore_read(false);
+        state.set_restore_snapshot("".into());
+        state.set_restore_status("".into());
+        state.set_restore_estimate("".into());
+        state.set_restore_wait(0);
+        state.set_restore_progress(0.0);
+        state.set_restore_complete(false);
+        self.restored_scores.replace(Rc::default());
+        self.imports.borrow_mut().clear();
+        state.set_import_count(0);
+        state.set_import_confirm(false);
+        state.set_restored_plays(ModelRc::default());
+        state.set_maps_confirm(false);
+        state.set_restore_maps_only(false);
+        state.set_restore_progress(0.0);
+        state.set_restore_scores_open(true);
+        state.set_restore_search(false);
+        state.set_restore_query("".into());
+        state.set_restore_map_query("".into());
+        state.set_filtered_sets(ModelRc::default());
+        state.set_restore_highlight(0);
+        state.set_restore_target(0);
+        state.set_restore_retry(false);
+        state.set_restore_sort(3);
+        state.set_restore_desc(true);
+        state.set_sets_desc(true);
+        state.set_restore_checked("".into());
+        state.set_restore_local_retry(false);
+        state.set_restore_score_y(0.0);
+        state.set_restore_map_y(0.0);
+        state.set_download_detail("".into());
+        if matches!(self.opened.get(), Opened::Restored) {
+            state.set_score_open(false);
+        }
+        state.set_restore_score_count("".into());
+        state.set_restored_history_available(false);
+        self.restored_history.replace(None);
+        self.pending_covers.stop();
+        self.cancel_cards();
+        self.visible_sets.set((0, 0));
+        self.covers_requested.borrow_mut().clear();
+        self.recent_covers.borrow_mut().clear();
+        state.set_restore_maps_pending(false);
+        if state.get_private_history() {
+            self.choose_history(false);
+        }
+    }
+
+    fn review_download(&self) {
+        let state = self.window.global::<State>();
+        if state.get_client() == 2 {
+            state.set_download_detail("osu!lazer · Choose the application to open the sets".into());
+            return;
+        }
+        state.set_download_detail(
+            self.maps_folder()
+                .as_deref()
+                .map(show_path)
+                .unwrap_or_default()
+                .into(),
+        );
+    }
+
+    fn sort_sets(&self) {
+        let state = self.window.global::<State>();
+        let counts: std::collections::HashMap<_, _> = self
+            .maps
+            .borrow()
+            .iter()
+            .map(|s| (s.set_id, s.plays))
+            .collect();
+        let mut rows: Vec<_> = state.get_maps().iter().collect();
+        rows.sort_by(|a, b| {
+            let order = counts
+                .get(&(a.set_id as u32))
+                .cmp(&counts.get(&(b.set_id as u32)));
+            if state.get_sets_desc() {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        state.set_maps(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn filter_sets(&self) {
+        let state = self.window.global::<State>();
+        let query = state.get_restore_map_query().trim().to_lowercase();
+        self.visible_sets.set((0, 0));
+        self.covers_requested.borrow_mut().clear();
+        if !state.get_restore_map_query().is_empty() {
+            let rows = state.get_maps().filter(move |r| {
+                r.title.to_lowercase().contains(&query) || r.set_id.to_string() == query
+            });
+            state.set_filtered_sets(ModelRc::new(rows));
+        } else {
+            state.set_filtered_sets(ModelRc::default());
+        }
+    }
+
+    fn filter_restore(&self) {
+        let state = self.window.global::<State>();
+        if state.get_restore_scores_open() {
+            self.restored_scores.borrow().show(
+                &state.get_restore_query(),
+                state.get_restore_sort(),
+                state.get_restore_desc(),
+            );
+            state.set_restore_score_y(0.0);
+        } else {
+            self.filter_sets();
+            self.show_picked_maps();
+            self.visible_maps(0, 20);
+            state.set_restore_highlight(0);
+            state.set_restore_map_y(0.0);
+        }
+        state.set_restore_scroll(state.get_restore_scroll().wrapping_add(1));
+    }
+
+    fn show_score_set(&self) {
+        let state = self.window.global::<State>();
+        let target = state.get_restore_target();
+        if target <= 0 || !matches!(self.opened.get(), Opened::Restored) {
+            return;
+        }
+        let Some(index) = state.get_maps().iter().position(|row| row.set_id == target) else {
+            return;
+        };
+        state.set_score_open(false);
+        state.set_restore_scores_open(false);
+        state.set_restore_search(false);
+        state.set_restore_map_query("".into());
+        self.filter_sets();
+        self.show_picked_maps();
+        state.set_restore_highlight(target);
+        state.set_restore_map_y(-64.0 * index as f32);
+        state.set_restore_scroll(state.get_restore_scroll().wrapping_add(1));
+    }
+
+    fn show_saved_scores(&self, rows: Vec<crate::restore::SavedScore>) {
+        let state = self.window.global::<State>();
+        state.set_restore_score_count(thousands(rows.len() as f64).into());
+        state.set_restore_mods_width(
+            rows.iter()
+                .map(crate::restore::SavedScore::mod_count)
+                .max()
+                .unwrap_or_default()
+                .clamp(2, 4) as f32
+                * (view::MOD_PILL_WIDTH + view::MOD_PILL_GAP)
+                - view::MOD_PILL_GAP,
+        );
+        let model = Rc::new(crate::restore::SavedRows {
+            items: rows,
+            ..Default::default()
+        });
+        model.show(
+            &state.get_restore_query(),
+            state.get_restore_sort(),
+            state.get_restore_desc(),
+        );
+        self.restored_scores.replace(model.clone());
+        state.set_restored_plays(ModelRc::from(model));
+    }
+
+    fn open_restored(&self, index: usize) {
+        let scores = self.restored_scores.borrow();
+        let Some(index) = scores.index(index) else {
+            return;
+        };
+        let items = &scores.items;
+        let Some(row) = items.get(index) else {
+            return;
+        };
+        let (info, set) = row.details();
+        let state = self.window.global::<State>();
+        self.opened.set(Opened::Restored);
+        state.set_restore_target(
+            set.filter(|id| self.maps.borrow().iter().any(|m| m.set_id == *id))
+                .unwrap_or_default() as i32,
+        );
+        state.set_score(info);
+        self.show_banner(set, !state.get_offline_preview());
+        state.set_score_open(true);
+    }
+
+    fn copy_restored(&self, index: usize) {
+        let model = self.restored_scores.borrow();
+        if let Some(index) = model.index(index)
+            && let Some(row) = model.items.get(index)
+        {
+            self.copy_line(row.copy_text());
+        }
+    }
+
+    fn read_saved_results(self: &Rc<Self>) {
+        let state = self.window.global::<State>();
+        if !state.get_restore_opening()
+            || state.get_maps_busy()
+            || state.get_busy()
+            || state.get_feature() != 3
+        {
+            return;
+        }
+        let Some(login) = self.sending_login() else {
+            return;
+        };
+        let owner = login.osu_id;
+        let epoch = self.epoch.get();
+        let task = self.restore_task(login, crate::restore::Action::View);
+        let weak = self.weak.clone();
+        state.set_maps_busy(true);
+        thread::spawn(move || {
+            let saved = task.saved_view();
+            on_ui(&weak, move |app| {
+                let state = app.window.global::<State>();
+                state.set_maps_busy(false);
+                if epoch != app.epoch.get()
+                    || app
+                        .sending_login()
+                        .is_none_or(|login| login.osu_id != owner)
+                {
+                    return;
+                }
+                state.set_restore_read(true);
+                match saved {
+                    Ok(Some(view)) => app.display_restore(view, owner, true),
+                    Ok(None) => (),
+                    Err(error) => app.log(&format!("Saved comparison unavailable: {error}")),
+                }
+            });
+        });
+    }
+
+    fn restore_task(&self, login: Login, action: crate::restore::Action) -> crate::restore::Task {
+        let state = self.window.global::<State>();
+        let client = client_at(state.get_client());
+        let folder = |s: slint::SharedString| (!s.is_empty()).then(|| PathBuf::from(s.as_str()));
+        crate::restore::Task {
+            login,
+            stable: folder(state.get_osu_dir()).filter(|_| client.is_none_or(Client::reads_stable)),
+            lazer: folder(state.get_lazer_dir()).filter(|_| client.is_none_or(Client::reads_lazer)),
+            stop: self.stop_restore.clone(),
+            action,
+        }
+    }
+
+    fn restore_history(&self, local: bool) {
+        let state = self.window.global::<State>();
+        if state.get_restoring() {
+            if state.get_restore_reviewing() {
+                return;
+            }
+            self.stop_restore.store(true, Ordering::Relaxed);
+            state.set_restore_wait(0);
+            state.set_restore_status("Pausing…".into());
+            return;
+        }
+        if state.get_maps_busy() || state.get_busy() {
+            return;
+        }
+        let Some(login) = self.sending_login() else {
+            self.ask_terms_if_needed();
+            return;
+        };
+        let epoch = self.epoch.get();
+        let owner = login.osu_id;
+        self.stop_restore.store(false, Ordering::Relaxed);
+        state.set_restore_snapshot("".into());
+        let task = self.restore_task(
+            login,
+            if local {
+                crate::restore::Action::View
+            } else if state.get_restore_maps_only() {
+                crate::restore::Action::Check {
+                    refresh: state.get_restore_complete()
+                        || !state.get_restore_estimate().is_empty(),
+                }
+            } else {
+                crate::restore::Action::Restore {
+                    refresh: state.get_restore_complete(),
+                }
+            },
+        );
+        if !local && state.get_restore_maps_only() && !state.get_restored() {
+            state.invoke_restore_tab(false);
+        }
+        state.set_restore_local_retry(false);
+        state.set_restore_estimate("".into());
+        state.set_restore_retry(false);
+        state.set_restore_progress(if local { 0.0 } else { -1.0 });
+        state.set_restore_wait(0);
+        state.set_restore_reviewing(local);
+        state.set_restoring(true);
+        state.set_maps_busy(true);
+        state.set_restore_status(
+            if local {
+                "Reading saved scores…"
+            } else {
+                "Checking Most Played…"
+            }
+            .into(),
+        );
+        let weak = self.weak.clone();
+        thread::spawn(move || {
+            let reporter = weak.clone();
+            let result = task.run(move |update| {
+                on_ui(&reporter, move |app| {
+                    if app.epoch.get() != epoch {
+                        return;
+                    }
+                    let state = app.window.global::<State>();
+                    use crate::restore::Update;
+                    match update {
+                        Update::Reviewing(line, progress) => {
+                            state.set_restore_reviewing(true);
+                            let current = state.get_restore_progress();
+                            let ratio = crate::restore::review_bar(
+                                current,
+                                progress,
+                                local,
+                                app.stop_restore.load(Ordering::Relaxed),
+                            );
+                            state.set_restore_progress(ratio);
+                            state.set_restore_wait(0);
+                            state.set_restore_status(line.into());
+                        }
+                        _ if app.stop_restore.load(Ordering::Relaxed) => (),
+                        Update::Waiting(left) => state.set_restore_wait(left as i32),
+                        Update::Working(line, progress) => {
+                            state.set_restore_status(line.into());
+                            state.set_restore_wait(0);
+                            let ratio = if progress < 0.0 {
+                                -1.0
+                            } else {
+                                state.get_restore_progress().max(progress * 0.85)
+                            };
+                            state.set_restore_progress(ratio);
+                        }
+                    }
+                })
+            });
+            on_ui(&weak, move |app| {
+                let state = app.window.global::<State>();
+                state.set_maps_busy(false);
+                state.set_restoring(false);
+                state.set_restore_reviewing(false);
+                state.set_restore_wait(0);
+                if app.epoch.get() != epoch {
+                    return;
+                }
+                match result {
+                    Ok(view) => app.display_restore(view, owner, local),
+                    Err(error) => {
+                        app.log(&format!("Restore: {error}"));
+                        state.set_restore_local_retry(true);
+                        state.set_restore_retry(true);
+                        state.set_restore_status(
+                            "Could not check local files. Check folder access and retry.".into(),
+                        )
+                    }
+                }
+            });
+        });
+    }
+
+    fn display_restore(self: &Rc<Self>, view: crate::restore::ResultView, owner: u32, local: bool) {
+        let state = self.window.global::<State>();
+
+        if let Some(error) = &view.diagnostic {
+            self.log(&format!("Restore: {error}"));
+        }
+        state.set_restore_retry(view.retry);
+        state.set_restore_estimate(view.estimate.into());
+        state.set_restore_complete(view.complete);
+        state.set_restore_saved(crate::restore::saved(owner));
+        let stage = view.stage;
+        let unchecked = view.rows.is_empty()
+            && !view.complete
+            && !matches!(
+                stage,
+                osu_scans_app::restore::Progress::Scores { done: 1.., .. }
+            );
+        let follow = view.run_scan
+            && !self.stop_restore.load(Ordering::Relaxed)
+            && !state.get_offline_preview()
+            && self
+                .sending_login()
+                .is_some_and(|login| login.osu_id == owner);
+        let include_history = !state.get_restore_maps_only() && view.review.added > 0;
+        state.set_import_count(view.review.imports.len() as i32);
+        self.imports.replace(view.review.imports);
+        self.show_saved_scores(view.rows);
+        if unchecked {
+            state.set_restore_score_count("".into());
+        }
+        let model = self.restored_scores.borrow();
+        if local && !state.get_restored() && view.maps_only {
+            state.set_restore_maps_only(true);
+            state.invoke_restore_tab(false);
+        }
+        state.set_restore_checked(
+            match stage {
+                osu_scans_app::restore::Progress::Maps(done) => {
+                    format!("{} entries", thousands(done as f64))
+                }
+                osu_scans_app::restore::Progress::Scores { done, total, .. } => format!(
+                    "{} / {} maps",
+                    thousands(done as f64),
+                    thousands(total as f64)
+                ),
+            }
+            .into(),
+        );
+        state.set_restore_progress(match stage {
+            osu_scans_app::restore::Progress::Scores { done, total, .. } if total > 0 => {
+                done as f32 / total as f32
+            }
+            _ if view.complete => 1.0,
+            _ => 0.0,
+        });
+        state.set_restore_maps_pending(matches!(stage, osu_scans_app::restore::Progress::Maps(_)));
+        state.set_restore_status(view.status.into());
+        self.restored_history.replace(view.review.timeline);
+        let available = self.restored_history.borrow().is_some();
+        state.set_restored_history_available(available);
+        state.set_restored(true);
+        let cached = view.snapshot.is_some();
+        state.set_restore_snapshot(
+            view.snapshot
+                .map(|t| {
+                    format!(
+                        "Last folder check: {}",
+                        crate::table::when_short(t, &TimeZone::system())
+                    )
+                })
+                .unwrap_or_default()
+                .into(),
+        );
+        self.show_missing(Some(&view.review.missing));
+        if matches!(self.opened.get(), Opened::Restored) && state.get_score_open() {
+            let page = state.get_score().page;
+            let items = &model.items;
+            if let Some((index, row)) = items
+                .iter()
+                .enumerate()
+                .find(|(_, r)| r.has_page(page.as_str()))
+            {
+                let (info, set) = row.details();
+                state.set_score(info);
+                state.set_restore_target(
+                    set.filter(|id| self.maps.borrow().iter().any(|m| m.set_id == *id))
+                        .unwrap_or_default() as i32,
+                );
+                if let Some(visible) = model.visible.borrow().iter().position(|i| *i == index) {
+                    let y = state.get_restore_score_y();
+                    let target = -64.0 * visible as f32;
+                    if target > y || target < y - 128.0 {
+                        state.set_restore_score_y(target);
+                        state.set_restore_scroll(state.get_restore_scroll().wrapping_add(1));
+                    }
+                }
+            }
+        }
+        if cached {
+            if available && !state.get_has_results() {
+                state.set_private_history(true);
+                self.redraw_history();
+            }
+        } else {
+            self.choose_history(
+                available && (state.get_private_history() || !state.get_has_results()),
+            );
+        }
+        drop(model);
+        if follow {
+            self.start_with_restore(Some((owner, include_history)));
+        }
+    }
+
+    fn stable_root(&self) -> Option<PathBuf> {
+        let state = self.window.global::<State>();
+        let osu = state.get_osu_dir();
+        (!osu.is_empty() && client_at(state.get_client()) != Some(Client::Lazer))
+            .then(|| PathBuf::from(osu.as_str()))
+    }
+
+    fn artwork_source(&self) -> impl FnOnce() -> rasters::LocalCovers + Send + 'static + use<> {
+        let stable = self.stable_root();
+        let state = self.window.global::<State>();
+        let lazer = state.get_lazer_dir();
+        let lazer = (!lazer.is_empty() && client_at(state.get_client()) != Some(Client::Stable))
+            .then(|| PathBuf::from(lazer.as_str()));
+        move || rasters::LocalCovers {
+            songs: art_songs(stable.as_deref()),
+            lazer: lazer.as_deref().and_then(detect::lazer_dir_of),
+            ..Default::default()
+        }
+    }
+
+    fn maps_folder(&self) -> Option<PathBuf> {
+        art_songs(self.stable_root().as_deref())
+    }
+
+    fn show_maps(&self, scan: &history::SavedScan) {
+        if self.window.global::<State>().get_restored() {
+            self.clear_restore();
+            if let Some(login) = self.sending_login() {
+                self.window
+                    .global::<State>()
+                    .set_restore_saved(crate::restore::saved(login.osu_id));
+            }
+        }
+        self.show_missing(scan.missing.as_ref());
+    }
+
+    fn show_missing(&self, missing: Option<&MissingMaps>) {
+        let state = self.window.global::<State>();
+        self.missing.replace(missing.cloned());
+        let Some(missing) = missing else {
+            self.maps.borrow_mut().clear();
+            state.set_maps_ready(false);
+            state.set_maps_count(0);
+            state.set_tile_maps("".into());
+            state.set_maps(ModelRc::default());
+            state.set_filtered_sets(ModelRc::default());
+            state.set_maps_picked(0);
+            return;
+        };
+        *self.maps.borrow_mut() = missing.sets.clone();
+        let count = missing.sets.len();
+        state.set_maps_ready(true);
+        state.set_maps_count(count as i32);
+        state.set_tile_maps(thousands(count as f64).into());
+        state.set_maps_empty_title(empty_maps(missing).into());
+        state.set_maps_unknown(unknown_maps(missing).into());
+        state.set_maps_lookup(lookup_line(missing).into());
+        state.set_maps_left(missing.unlisted.len() as i32);
+        state.set_maps_find_button(
+            if begun(missing) {
+                "Continue"
+            } else {
+                "Find maps"
+            }
+            .into(),
+        );
+        if !state.get_maps_busy() {
+            state.set_maps_summary("".into());
+            state.set_maps_find_summary("".into());
+            state.set_maps_found(false);
+            state.set_maps_restart(false);
+        }
+        if state.get_restored() || state.get_logged_in() {
+            let mut seen = self.profile_sets.borrow_mut();
+            let mut unpicked = self.unpicked_maps.borrow_mut();
+            for set in &missing.sets {
+                if seen.insert(set.set_id) {
+                    unpicked.insert(set.set_id);
+                }
+            }
+        }
+        let rows: Vec<MapItem> = missing
+            .sets
+            .iter()
+            .map(|set| {
+                let title = missing
+                    .title(set.set_id)
+                    .map_or_else(|| format!("Beatmap set {}", set.set_id), str::to_owned);
+                let (artist, song) = title.split_once(" - ").unwrap_or(("", &title));
+                MapItem {
+                    set_id: set.set_id as i32,
+                    song: song.into(),
+                    artist: artist.into(),
+                    title: title.into(),
+                    plays: if state.get_logged_in() {
+                        thousands(set.plays as f64)
+                    } else {
+                        format!(
+                            "{} {}",
+                            set.plays,
+                            if set.plays == 1 { "play" } else { "plays" }
+                        )
+                    }
+                    .into(),
+                    picked: !self.unpicked_maps.borrow().contains(&set.set_id),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        state.set_maps(ModelRc::new(VecModel::from(rows)));
+        if state.get_logged_in() && !state.get_sets_desc() {
+            self.sort_sets();
+        }
+        if state.get_logged_in() {
+            self.filter_sets();
+        }
+        self.show_picked_maps();
+        if state.get_restore_snapshot().is_empty() {
+            self.mark_kept_maps();
+        }
+        self.covers_requested.borrow_mut().clear();
+        let (first, count) = self.visible_sets.get();
+        self.visible_maps(first, count);
+        if !state.get_logged_in() && state.get_maps().row_count() <= 16 {
+            self.map_covers_saved();
+        }
+    }
+
+    fn map_covers_saved(&self) {
+        let state = self.window.global::<State>();
+        let dir = cache::covers_dir();
+        let rows = state.get_maps();
+        for index in 0..rows.row_count() {
+            let Some(mut row) = rows.row_data(index) else {
+                continue;
+            };
+            if row.has_cover {
+                continue;
+            }
+            let found = dir
+                .as_deref()
+                .and_then(|dir| map_cards::saved(dir, row.set_id as u32))
+                .map(Image::from_rgba8);
+            if let Some(image) = found {
+                row.cover = image;
+                row.has_cover = true;
+                rows.set_row_data(index, row);
+            }
+        }
+    }
+
+    fn cancel_cards(&self) {
+        if let Some(stop) = self.card_stop.borrow().as_ref() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn visible_maps(&self, first: usize, count: usize) {
+        let state = self.window.global::<State>();
+        let rows = state.get_visible_sets();
+        let start = first.min(rows.row_count());
+        let end = (start + count.min(48)).min(rows.row_count());
+        let (old, len) = self.visible_sets.replace((start, end - start));
+        if (old, len) != (start, end - start) {
+            self.cancel_cards();
+        }
+        for index in old..old + len {
+            if !(start..end).contains(&index)
+                && let Some(mut item) = rows.row_data(index)
+            {
+                self.covers_requested
+                    .borrow_mut()
+                    .remove(&(item.set_id as u32));
+                if item.has_cover {
+                    let mut recent = self.recent_covers.borrow_mut();
+                    recent.push_front((item.set_id as u32, std::mem::take(&mut item.cover)));
+                    recent.truncate(48);
+                    item.has_cover = false;
+                    rows.set_row_data(index, item);
+                }
+            }
+        }
+        for index in start..end {
+            if (old..old + len).contains(&index) {
+                continue;
+            }
+            let Some(mut item) = rows.row_data(index) else {
+                continue;
+            };
+            let mut recent = self.recent_covers.borrow_mut();
+            if !item.has_cover
+                && let Some(entry) = recent.iter().position(|(id, _)| *id == item.set_id as u32)
+                && let Some((_, image)) = recent.remove(entry)
+            {
+                item.cover = image;
+                item.has_cover = true;
+                rows.set_row_data(index, item);
+            }
+        }
+        let weak = self.weak.clone();
+        self.pending_covers
+            .start(slint::TimerMode::SingleShot, map_cards::DELAY, move || {
+                on_ui(&weak, |app| app.load_visible_covers());
+            });
+    }
+
+    fn visible_cover_requests(&self) -> Vec<(usize, u32)> {
+        let state = self.window.global::<State>();
+        if state.get_feature() != 3 || (state.get_logged_in() && state.get_restore_scores_open()) {
+            return Vec::new();
+        }
+        let (first, count) = self.visible_sets.get();
+        let rows = state.get_visible_sets();
+        let mut requested = self.covers_requested.borrow_mut();
+        (first..first + count)
+            .filter_map(|index| {
+                let item = rows.row_data(index)?;
+                let id = u32::try_from(item.set_id).ok()?;
+                (!item.has_cover && id > 0 && requested.insert(id)).then_some((index, id))
+            })
+            .collect()
+    }
+
+    fn visible_cover_fetcher(&self) -> Option<map_cards::Source> {
+        self.card_source
+            .get()
+            .filter(|_| !self.window.global::<State>().get_offline_preview())
+    }
+
+    fn load_visible_covers(&self) {
+        if self.card_stop.borrow().is_some() || self.pending_covers.running() {
+            return;
+        }
+        let Some(dir) = cache::covers_dir() else {
+            return;
+        };
+        let batch = self.visible_cover_requests();
+        if batch.is_empty() {
+            return;
+        }
+        let fetcher = self.visible_cover_fetcher();
+        let weak = self.weak.clone();
+        let epoch = self.epoch.get();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.card_stop.replace(Some(stop.clone()));
+        let library = self.artwork_source();
+        let saved = !self
+            .window
+            .global::<State>()
+            .get_restore_snapshot()
+            .is_empty();
+        thread::spawn(move || {
+            let local = (!saved).then(library);
+            map_cards::load(
+                &dir,
+                &batch,
+                fetcher,
+                local.as_ref(),
+                &stop,
+                |index, id, pixels| {
+                    on_ui(&weak, move |app| {
+                        if app.epoch.get() != epoch {
+                            return;
+                        }
+                        let state = app.window.global::<State>();
+                        let rows = state.get_visible_sets();
+                        let (first, count) = app.visible_sets.get();
+                        if (first..first + count).contains(&index)
+                            && let Some(mut row) = rows.row_data(index)
+                            && row.set_id as u32 == id
+                        {
+                            row.cover = Image::from_rgba8(pixels);
+                            row.has_cover = true;
+                            rows.set_row_data(index, row);
+                        }
+                    });
+                },
+            );
+            on_ui(&weak, move |app| {
+                app.card_stop.take();
+                if stop.load(Ordering::Relaxed) {
+                    let mut requested = app.covers_requested.borrow_mut();
+                    for (_, id) in batch {
+                        requested.remove(&id);
+                    }
+                }
+                app.load_visible_covers();
+            });
+        });
+    }
+
+    fn mark_kept_maps(&self) {
+        let state = self.window.global::<State>();
+        let folder = self.maps_folder();
+        let kept = folder.as_deref().map(archives::sets_in).unwrap_or_default();
+        let rows = state.get_maps();
+        for index in 0..rows.row_count() {
+            if let Some(mut row) = rows.row_data(index) {
+                let here = kept.contains(&(row.set_id as u32));
+                if here || row.state == "already downloaded" {
+                    row.state = if here {
+                        "already downloaded".into()
+                    } else {
+                        "".into()
+                    };
+                    row.tone = 0;
+                    rows.set_row_data(index, row);
+                }
+            }
+        }
+    }
+
+    fn picked_sets(&self) -> Vec<MissingSet> {
+        let unpicked = self.unpicked_maps.borrow();
+        self.maps
+            .borrow()
+            .iter()
+            .filter(|set| !unpicked.contains(&set.set_id))
+            .cloned()
+            .collect()
+    }
+
+    fn show_picked_maps(&self) {
+        let state = self.window.global::<State>();
+        let unpicked = self.unpicked_maps.borrow();
+        let picked = self
+            .maps
+            .borrow()
+            .iter()
+            .filter(|set| !unpicked.contains(&set.set_id))
+            .count();
+        state.set_maps_picked(picked as i32);
+        let visible = if state.get_restore_map_query().is_empty() {
+            picked
+        } else {
+            state
+                .get_visible_sets()
+                .iter()
+                .filter(|row| row.picked)
+                .count()
+        };
+        state.set_visible_picked(visible as i32);
+        state.set_maps_button(
+            match picked {
+                0 => "Select the sets to download".to_owned(),
+                1 => "Download 1 set".to_owned(),
+                many => format!("Download {} sets", thousands(many as f64)),
+            }
+            .into(),
+        );
+    }
+
+    fn pick_maps(&self, chosen: Option<u32>, on: bool) {
+        let state = self.window.global::<State>();
+        let rows = if chosen.is_none() && state.get_logged_in() {
+            state.get_visible_sets()
+        } else {
+            state.get_maps()
+        };
+        for index in 0..rows.row_count() {
+            let Some(mut row) = rows.row_data(index) else {
+                continue;
+            };
+            let set_id = row.set_id as u32;
+            if chosen.is_some_and(|chosen| chosen != set_id) || row.picked == on {
+                continue;
+            }
+            if on {
+                self.unpicked_maps.borrow_mut().remove(&set_id);
+            } else {
+                self.unpicked_maps.borrow_mut().insert(set_id);
+            }
+            row.picked = on;
+            rows.set_row_data(index, row);
+        }
+        self.show_picked_maps();
+    }
+
+    fn import_scores(self: &Rc<Self>) {
+        let state = self.window.global::<State>();
+        if state.get_busy()
+            || state.get_maps_busy()
+            || state.get_offline_preview()
+            || self.sending_login().is_none()
+            || !state.get_restored()
+        {
+            return;
+        }
+        let rows = self.imports.borrow().clone();
+        if rows.is_empty() {
+            return;
+        }
+        let root = PathBuf::from(state.get_osu_dir().as_str());
+        let lazer = state.get_client() == 2;
+        if !matches!(state.get_client(), 1 | 2) {
+            return;
+        }
+        let epoch = self.epoch.get();
+        let weak = self.weak.clone();
+        state.set_maps_busy(true);
+        state.set_maps_summary("Preparing scores…".into());
+        state.set_maps_restart(false);
+        thread::spawn(move || {
+            let result = (|| -> Result<String> {
+                use osu_scans_app::import;
+                if lazer {
+                    let Some(exe) = crate::handoff::choose()? else {
+                        return Ok("Import cancelled".into());
+                    };
+                    let files = import::lazer(&import::staging()?, &rows)?;
+                    crate::handoff::send(&exe, &files)
+                } else {
+                    let (count, backup) = import::stable(&root, &rows)?;
+                    if count == 0 {
+                        return Ok("Already in scores.db".into());
+                    }
+                    let note = backup
+                        .map(|p| {
+                            format!(
+                                " · Backup: {}",
+                                p.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        })
+                        .unwrap_or_default();
+                    Ok(format!("Added {count} to scores.db{note}"))
+                }
+            })();
+            on_ui(&weak, move |app| {
+                let state = app.window.global::<State>();
+                state.set_maps_busy(false);
+                if epoch != app.epoch.get() {
+                    return;
+                }
+                let line = result.unwrap_or_else(|e| format!("Import failed: {e:#}"));
+                state.set_maps_summary(line.as_str().into());
+                app.log(&line);
+            });
+        });
+    }
+
+    fn download_maps(self: &Rc<Self>) {
+        let state = self.window.global::<State>();
+        let sets = self.picked_sets();
+        if state.get_offline_preview()
+            || state.get_busy()
+            || state.get_maps_busy()
+            || sets.is_empty()
+        {
+            return;
+        }
+        let lazer = state.get_client() == 2;
+        let folder = if lazer {
+            match osu_scans_app::import::staging() {
+                Ok(folder) => folder,
+                Err(error) => {
+                    state.set_maps_summary(format!("Cannot stage maps: {error}").into());
+                    return;
+                }
+            }
+        } else if let Some(folder) = self.maps_folder() {
+            folder
+        } else {
+            state.set_maps_summary("Choose the osu! folder first".into());
+            return;
+        };
+        if let Err(error) = std::fs::create_dir_all(&folder) {
+            let line = format!("Cannot use {}: {error}", show_path(&folder));
+            state.set_maps_summary(line.as_str().into());
+            self.log(&line);
+            return;
+        }
+        state.set_maps_busy(true);
+        state.set_maps_restart(false);
+        state.set_maps_downloading(true);
+        state.set_maps_download_progress(0.0);
+        state.set_maps_stopping(false);
+        self.stop_downloads.store(false, Ordering::Relaxed);
+        let stop = self.stop_downloads.clone();
+        let epoch = self.epoch.get();
+        self.maps_finished.set(0);
+        state.set_maps_summary(
+            match sets.len() {
+                1 => "Downloading 1 set\u{2026}".to_owned(),
+                many => format!("Downloading {} sets\u{2026}", thousands(many as f64)),
+            }
+            .into(),
+        );
+        let maker = self.mirror.borrow().clone();
+        let weak = self.weak.clone();
+        let reporter = std::sync::Mutex::new(weak.clone());
+        let marks: Vec<(u32, bool)> = {
+            let missing = self.missing.borrow();
+            sets.iter()
+                .map(|set| {
+                    let disabled = missing
+                        .as_ref()
+                        .is_some_and(|missing| missing.is_download_disabled(set.set_id));
+                    (set.set_id, disabled)
+                })
+                .collect()
+        };
+        thread::spawn(move || {
+            let target = if lazer {
+                match crate::handoff::choose() {
+                    Ok(Some(exe)) => Some(exe),
+                    outcome => {
+                        let line = outcome
+                            .err()
+                            .map_or_else(|| "Download cancelled".to_owned(), |e| e.to_string());
+                        on_ui(&weak, move |app| {
+                            let state = app.window.global::<State>();
+                            state.set_maps_busy(false);
+                            state.set_maps_downloading(false);
+                            state.set_maps_stopping(false);
+                            if app.epoch.get() == epoch {
+                                state.set_maps_summary(line.into());
+                            }
+                        });
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let total = marks.len();
+            let results = archives::deliver(
+                &sets,
+                if lazer {
+                    archives::Destination::Lazer(&folder)
+                } else {
+                    archives::Destination::Songs(&folder)
+                },
+                MAP_WORKERS,
+                &stop,
+                &|| maker(),
+                &|index, progress| {
+                    let mark = marks[index];
+                    if let Ok(weak) = reporter.lock() {
+                        on_ui(&weak, move |app| {
+                            if app.epoch.get() == epoch {
+                                app.map_progress(mark, total, &progress);
+                            }
+                        });
+                    }
+                },
+            );
+            let handed = target.and_then(|exe| {
+                let files = results
+                    .iter()
+                    .filter_map(|result| match result {
+                        Fetched::Saved(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (!files.is_empty()).then(|| {
+                    crate::handoff::send(&exe, &files)
+                        .unwrap_or_else(|error| format!("Could not launch lazer: {error}"))
+                })
+            });
+            on_ui(&weak, move |app| {
+                let state = app.window.global::<State>();
+                state.set_maps_downloading(false);
+                state.set_maps_stopping(false);
+                state.set_maps_busy(false);
+                if app.epoch.get() == epoch {
+                    app.maps_done(&marks, &results);
+                    if let Some(note) = handed {
+                        state.set_maps_restart(false);
+                        app.log(&note);
+                        state.set_maps_summary(note.into());
+                    } else if state.get_restored() && state.get_maps_restart() {
+                        state.set_maps_summary(
+                            format!(
+                                "{} · Use Recheck folder to update your results.",
+                                state.get_maps_summary()
+                            )
+                            .into(),
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    fn set_finder(&self) -> Option<FinderMaker> {
+        if let Some(maker) = self.finder.borrow().clone() {
+            return Some(maker);
+        }
+        match (
+            self.credentials.borrow().clone(),
+            self.login.borrow().as_ref(),
+        ) {
+            (Some(credentials), _) => Some(Arc::new(move |_| {
+                Box::new(Online::new(credentials.clone())) as Box<dyn MapSource<Error = ApiError>>
+            })),
+            (None, Some(login)) => {
+                let token = login.token.clone();
+                Some(Arc::new(move |stop| {
+                    Box::new(
+                        Shared::new()
+                            .with_session(&token)
+                            .stop_when(stop)
+                            .naming_sets(),
+                    ) as Box<dyn MapSource<Error = ApiError>>
+                }))
+            }
+            (None, None) => None,
+        }
+    }
+
+    fn find_sets(self: &Rc<Self>) {
+        let state = self.window.global::<State>();
+        let Some(missing) = self.missing.borrow().clone() else {
+            return;
+        };
+        if missing.unlisted.is_empty() || state.get_busy() || state.get_maps_busy() {
+            return;
+        }
+        let Some(maker) = self.set_finder() else {
+            state.set_maps_find_summary("Log in to find them".into());
+            return;
+        };
+        let Some(path) = setup::maps_file() else {
+            return;
+        };
+        state.set_maps_busy(true);
+        state.set_maps_finding(true);
+        self.show_search(0, missing.unlisted.len());
+        let weak = self.weak.clone();
+        let folder = if state.get_restored() {
+            None
+        } else {
+            self.folder.borrow().clone()
+        };
+        let before = (missing.unknown, missing.unlisted.len());
+        self.logged_out.set(false);
+        self.stop_finding.store(false, Ordering::Relaxed);
+        let stop = self.stop_finding.clone();
+        thread::spawn(move || {
+            let mut unsaved = None;
+            let mut source = Stoppable {
+                inner: maker(stop.clone()),
+                stop,
+            };
+            let reporter = weak.clone();
+            let found = sets::find_sets(
+                &missing,
+                &mut source,
+                pipeline::unix_now(),
+                &mut |done, total| {
+                    on_ui(&reporter, move |app| app.sets_progress(done, total));
+                },
+                &mut |catalog, left| {
+                    unsaved = keep_answers(&path, folder.as_deref(), catalog, left)
+                        .err()
+                        .map(|error| format!("{error:#}"));
+                },
+            );
+            let missing = found.missing;
+            on_ui(&weak, move |app| {
+                let ending = found.error.map(Ending::from);
+                app.sets_found(
+                    folder,
+                    before,
+                    missing,
+                    ending.or(unsaved.map(Ending::Failed)),
+                )
+            });
+        });
+    }
+
+    fn show_search(&self, done: usize, total: usize) {
+        let state = self.window.global::<State>();
+        state.set_maps_find_progress(done as f32 / total.max(1) as f32);
+        state.set_maps_find_summary(format!("{done} of {total}").into());
+    }
+
+    fn sets_progress(&self, done: usize, total: usize) {
+        let state = self.window.global::<State>();
+        if state.get_maps_busy() {
+            self.show_search(done, total);
+        }
+    }
+
+    fn sets_found(
+        &self,
+        folder: Option<PathBuf>,
+        (unknown, asked): (usize, usize),
+        missing: MissingMaps,
+        ending: Option<Ending>,
+    ) {
+        let state = self.window.global::<State>();
+        state.set_maps_busy(false);
+        state.set_maps_finding(false);
+        let found = unknown.saturating_sub(missing.unknown);
+        if let Some(folder) = &folder {
+            let kept = history::load(folder).and_then(|mut scan| {
+                scan.missing = Some(missing.clone());
+                history::replace(folder, &scan)
+            });
+            if let Err(error) = kept {
+                self.log(&format!("Could not keep the found sets: {error:#}"));
+            }
+        }
+        let logged_out = self.logged_out.take();
+        if !state.get_restored() && *self.folder.borrow() != folder {
+            return;
+        }
+        self.show_missing(Some(&missing));
+        let Some(ending) = ending else {
+            let mut line = format!("Found sets for {found} {}", maps_word(found));
+            let gone = missing.unknown.saturating_sub(missing.unlisted.len());
+            if gone > 0 {
+                line.push_str(&format!("; {gone} {} can't be restored", maps_word(gone)));
+            }
+            state.set_maps_find_summary(line.into());
+            state.set_maps_found(missing.unlisted.is_empty());
+            return;
+        };
+        let reason = match ending {
+            Ending::LogIn => ": log in again".to_owned(),
+            Ending::Stopped if logged_out => ": log in again".to_owned(),
+            Ending::Stopped => String::new(),
+            Ending::Failed(error) => format!(": {error}"),
+        };
+        let checked = asked.saturating_sub(missing.unlisted.len());
+        let mut line = format!(
+            "Search stopped{reason}. {checked} of {asked} {} checked",
+            maps_word(asked)
+        );
+        if found > 0 {
+            line.push_str(&format!(", sets found for {found}"));
+        }
+        self.log(&format!("Restore maps: {line}"));
+        state.set_maps_find_summary(line.into());
+    }
+
+    fn map_progress(&self, (set_id, disabled): (u32, bool), total: usize, progress: &Progress) {
+        let state = self.window.global::<State>();
+        let rows = state.get_maps();
+        if matches!(progress, Progress::Done(_)) && state.get_maps_busy() {
+            let done = self.maps_finished.get() + 1;
+            self.maps_finished.set(done);
+            state.set_maps_download_progress((done as f32 / total.max(1) as f32).min(1.0));
+            state.set_maps_summary(
+                format!(
+                    "Downloading {} sets\u{2026} {} done",
+                    thousands(total as f64),
+                    thousands(done as f64)
+                )
+                .into(),
+            );
+        }
+        let Some((index, mut row)) = (0..rows.row_count())
+            .filter_map(|index| rows.row_data(index).map(|row| (index, row)))
+            .find(|(_, row)| row.set_id as u32 == set_id)
+        else {
+            return;
+        };
+        let (text, tone) = match progress {
+            Progress::Trying { host, after: None } => (format!("from {host}\u{2026}"), 0),
+            Progress::Trying {
+                host,
+                after: Some((before, skip)),
+            } => {
+                let why = match skip {
+                    Skip::NotThere => format!("not on {before}"),
+                    Skip::OtherVersions => format!("{before} has other versions only"),
+                    Skip::NoAnswer => format!("{before} did not answer"),
+                };
+                (format!("{why}, trying {host}\u{2026}"), 0)
+            }
+            Progress::Busy { host, seconds } => {
+                (format!("{host} is busy, waiting {seconds} s\u{2026}"), 0)
+            }
+            Progress::Done(fetched) => {
+                let (text, tone) = match fetched {
+                    Fetched::Saved(_) => ("downloaded", 1),
+                    Fetched::Present => ("already downloaded", 0),
+                    Fetched::Stopped => ("stopped", 0),
+                    Fetched::NotOnMirrors | Fetched::WrongMaps if disabled => {
+                        ("download disabled on osu!", 2)
+                    }
+                    Fetched::NotOnMirrors => ("not on mirrors", 2),
+                    Fetched::WrongMaps => ("wrong map version", 2),
+                    Fetched::Failed(_) => ("download failed", 2),
+                };
+                (text.to_owned(), tone)
+            }
+        };
+        row.state = text.into();
+        row.tone = tone;
+        rows.set_row_data(index, row);
+    }
+
+    fn maps_done(&self, marks: &[(u32, bool)], results: &[Fetched]) {
+        let state = self.window.global::<State>();
+        state.set_maps_busy(false);
+        let unavailable =
+            |fetched: &Fetched| matches!(fetched, Fetched::NotOnMirrors | Fetched::WrongMaps);
+        let disabled = results
+            .iter()
+            .zip(marks)
+            .filter(|(fetched, (_, disabled))| unavailable(fetched) && *disabled)
+            .count();
+        let count =
+            |wanted: fn(&Fetched) -> bool| results.iter().filter(|fetched| wanted(fetched)).count();
+        let wrong = results
+            .iter()
+            .zip(marks)
+            .filter(|(result, (_, disabled))| !disabled && matches!(result, Fetched::WrongMaps))
+            .count();
+        let parts: Vec<String> = [
+            (
+                count(|fetched| matches!(fetched, Fetched::Saved(_))),
+                "downloaded",
+            ),
+            (
+                count(|fetched| matches!(fetched, Fetched::Present)),
+                "already downloaded",
+            ),
+            (
+                count(|fetched| matches!(fetched, Fetched::NotOnMirrors | Fetched::WrongMaps))
+                    - disabled
+                    - wrong,
+                "not on mirrors",
+            ),
+            (wrong, "wrong map version"),
+            (
+                disabled,
+                if disabled == 1 {
+                    "with its download disabled on osu!"
+                } else {
+                    "with their downloads disabled on osu!"
+                },
+            ),
+            (
+                count(|fetched| matches!(fetched, Fetched::Failed(_))),
+                "failed",
+            ),
+            (
+                count(|fetched| matches!(fetched, Fetched::Stopped)),
+                "stopped",
+            ),
+        ]
+        .into_iter()
+        .filter(|(number, _)| *number > 0)
+        .map(|(number, what)| format!("{} {what}", thousands(number as f64)))
+        .collect();
+        let mut summary = parts.join(", ");
+        if results.iter().any(|f| matches!(f, Fetched::Stopped))
+            && results.iter().any(|f| matches!(f, Fetched::Failed(_)))
+        {
+            summary.push_str(". Check your connection and free space, then retry.");
+        }
+        state.set_maps_summary(summary.as_str().into());
+        let arrived: std::collections::HashSet<u32> = marks
+            .iter()
+            .zip(results)
+            .filter(|(_, fetched)| matches!(fetched, Fetched::Saved(_) | Fetched::Present))
+            .map(|((set_id, _), _)| *set_id)
+            .collect();
+        self.unpicked_maps.borrow_mut().extend(&arrived);
+        let rows = state.get_maps();
+        for index in 0..rows.row_count() {
+            if let Some(mut row) = rows.row_data(index)
+                && row.picked
+                && arrived.contains(&(row.set_id as u32))
+            {
+                row.picked = false;
+                rows.set_row_data(index, row);
+            }
+        }
+        self.show_picked_maps();
+        state.set_maps_restart(
+            results
+                .iter()
+                .any(|fetched| matches!(fetched, Fetched::Saved(_))),
+        );
+        self.log(&format!("Restore maps: {summary}"));
+        for reason in results.iter().filter_map(|fetched| match fetched {
+            Fetched::Failed(reason) => Some(reason),
+            _ => None,
+        }) {
+            self.log(&format!("A map could not be downloaded: {reason}"));
+        }
+    }
+
     fn refresh_history_covers(&self) {
         let state = self.window.global::<State>();
         let covers = cache::covers_dir();
@@ -2260,6 +3986,7 @@ impl Session {
                 .and_then(|item| item.beatmapset_id);
             self.opened.set(Opened::Row(index));
             let state = self.window.global::<State>();
+            state.set_restore_target(0);
             state.set_score(score);
             self.show_banner(set_id, true);
             state.set_score_open(true);
@@ -2287,8 +4014,10 @@ impl Session {
             return;
         };
         let weak = self.weak.clone();
+        let library = self.artwork_source();
         thread::spawn(move || {
-            fetcher(&[CoverKey::Set(id)], &dir);
+            let local = library();
+            fetcher(&[CoverKey::Set(id)], &dir, &local);
             on_ui(&weak, move |app| {
                 if app.banner.get() == Some(id) {
                     app.show_banner(Some(id), false);
@@ -2331,6 +4060,7 @@ impl Session {
         };
         self.opened.set(Opened::Milestone(sheet));
         let state = self.window.global::<State>();
+        state.set_restore_target(0);
         state.set_score(milestone_info(&shown, &TimeZone::system()));
         self.show_banner(Some(shown.first.beatmapset_id), true);
         state.set_score_open(true);
@@ -2370,6 +4100,7 @@ impl Session {
         };
         let settings = self.settings.borrow();
         let job = Job {
+            restored: None,
             source: Source {
                 osu_dir: None,
                 stable: true,
@@ -2390,13 +4121,15 @@ impl Session {
         drop(settings);
         state.set_drawing_images(true);
         let weak = self.weak.clone();
+        let library = self.artwork_source();
         thread::spawn(move || {
+            let local = library();
             let mut lines = Vec::new();
             worker::create_images(
                 &job,
                 &scan,
                 &folder,
-                None,
+                Some(&local),
                 &mut |event| {
                     if let pipeline::Event::Log(line) = event {
                         lines.push(line);
@@ -2575,6 +4308,7 @@ impl Session {
         let state = self.window.global::<State>();
         let name = profile.username.clone();
         self.change_settings(|settings| settings.player = Some(name.clone()));
+        self.dismiss_report();
         self.epoch.set(self.epoch.get() + 1);
         self.show_guest();
         state.set_connected(true);
@@ -2587,6 +4321,20 @@ impl Session {
         self.player.set(Some(profile.player_id));
         self.name_scan_player();
         let state = self.window.global::<State>();
+        state.set_restore_maps_time(
+            profile
+                .played_maps
+                .map(|n| crate::restore::first_estimate(n, true))
+                .unwrap_or_default()
+                .into(),
+        );
+        state.set_restore_scores_time(
+            profile
+                .played_maps
+                .map(|n| crate::restore::first_estimate(n, false))
+                .unwrap_or_default()
+                .into(),
+        );
         state.set_perf_now(profile.texts.performance.clone().into());
         state.set_rank(profile.texts.rank.clone().into());
         state.set_stats_ready(true);
@@ -2694,7 +4442,9 @@ impl Session {
     }
 
     fn pick_folder(self: &Rc<Self>, title: &'static str) {
-        if self.dialog.swap(true, Ordering::Relaxed) {
+        if self.window.global::<State>().get_maps_busy()
+            || self.dialog.swap(true, Ordering::Relaxed)
+        {
             return;
         }
         let weak = self.weak.clone();
@@ -2717,8 +4467,12 @@ impl Session {
 
     fn folder_picked(self: &Rc<Self>, dir: &Path) {
         let state = self.window.global::<State>();
+        if state.get_maps_busy() || state.get_busy() {
+            return;
+        }
         match choose_folder(dir) {
             Ok(chosen) => {
+                self.forget_restore_view();
                 match chosen {
                     Chosen::Stable(path) => {
                         self.settings.borrow_mut().osu_dir = Some(PathBuf::from(&path));
@@ -2743,9 +4497,30 @@ impl Session {
     }
 
     fn start_scan(self: &Rc<Self>) {
-        let Some((job, access)) = self.prepare_scan() else {
+        self.start_with_restore(None);
+    }
+
+    fn start_with_restore(self: &Rc<Self>, restored: Option<(u32, bool)>) {
+        let Some((mut job, access)) = self.prepare_scan() else {
             return;
         };
+        if let Some((owner, include)) = restored {
+            if self
+                .sending_login()
+                .is_none_or(|login| login.osu_id != owner)
+                || self.window.global::<State>().get_offline_preview()
+            {
+                return;
+            }
+            if include {
+                job.restored = self
+                    .restored_history
+                    .borrow()
+                    .clone()
+                    .map(|history| (owner, history));
+            }
+        }
+        self.after_restore.set(restored.is_some());
         self.begin_scan();
         let sink = self.sink();
         let queue = self.sink();
@@ -2788,7 +4563,56 @@ impl Session {
         self.sync();
     }
 
+    fn dismiss_report(&self) {
+        self.report_generation
+            .set(self.report_generation.get().wrapping_add(1));
+        let state = self.window.global::<State>();
+        state.set_report_available(false);
+        state.set_report_sending(false);
+    }
+
+    fn report_scan(&self) {
+        let state = self.window.global::<State>();
+        if !state.get_report_available() || state.get_report_sending() || !state.get_status_failed()
+        {
+            return;
+        }
+        let Some(login) = self.sending_login() else {
+            return;
+        };
+        let Some((stages, error)) = self.scan.borrow().failure_report() else {
+            return;
+        };
+        let generation = self.report_generation.get();
+        let weak = self.weak.clone();
+        state.set_report_sending(true);
+        thread::spawn(move || {
+            let client = osu_api::Http::new(osu_scans_app::online::USER_AGENT);
+            let result = osu_api::Server::new(client, &login.server)
+                .with_session(&login.token)
+                .report_scan(env!("CARGO_PKG_VERSION"), &stages, error);
+            on_ui(&weak, move |app| {
+                if app.report_generation.get() != generation {
+                    return;
+                }
+                let state = app.window.global::<State>();
+                state.set_report_sending(false);
+                match result {
+                    Ok(()) => {
+                        app.dismiss_report();
+                        app.toast("Report sent");
+                    }
+                    Err(ApiError::Status { status: 429, .. }) => {
+                        app.toast("Wait a minute before sending another report")
+                    }
+                    Err(_) => app.toast("Could not send the report"),
+                }
+            });
+        });
+    }
+
     fn begin_scan(&self) {
+        self.dismiss_report();
         *self.cancel.borrow_mut() = Arc::new(AtomicBool::new(false));
         self.scan.borrow_mut().start(false);
         self.opens_milestones.set(!self.window.get_two_columns());
@@ -2796,6 +4620,13 @@ impl Session {
     }
 
     fn prepare_scan(&self) -> Option<(Job, Access)> {
+        if self.window.global::<State>().get_restoring() {
+            self.complain("Pause Restore before starting a scan");
+            return None;
+        }
+        if self.window.global::<State>().get_maps_busy() {
+            return None;
+        }
         self.commit_pending_scores();
         let state = self.window.global::<State>();
         let connected = state.get_connected();
@@ -2842,6 +4673,7 @@ impl Session {
         };
         let settings = self.settings.borrow();
         let job = Job {
+            restored: None,
             source: Source {
                 osu_dir: (!osu_dir.is_empty()).then(|| PathBuf::from(&osu_dir)),
                 stable: client.reads_stable(),
@@ -2935,15 +4767,27 @@ impl Session {
                 self.scan
                     .borrow_mut()
                     .finish(total, ranked, images, reason.as_deref());
-                self.open_milestones_after_scan();
+                if !self.after_restore.replace(false) {
+                    self.open_milestones_after_scan();
+                } else {
+                    self.opens_milestones.set(false);
+                }
                 self.publish_after_scan();
             }
             Message::Failed(error) => {
+                self.after_restore.set(false);
                 self.refreshing.set(false);
                 self.window.global::<State>().set_history_busy(false);
                 self.scan.borrow_mut().fail(&error, clock_now());
+                self.dismiss_report();
+                self.window.global::<State>().set_report_available(
+                    !self.window.global::<State>().get_offline_preview()
+                        && self.sending_login().is_some()
+                        && self.scan.borrow().failure_report().is_some(),
+                );
             }
             Message::Cancelled => {
+                self.after_restore.set(false);
                 self.refreshing.set(false);
                 self.window.global::<State>().set_history_busy(false);
                 self.scan.borrow_mut().cancelled();
@@ -2951,6 +4795,7 @@ impl Session {
                 self.log(&said);
             }
             Message::LoginExpired => {
+                self.after_restore.set(false);
                 self.refreshing.set(false);
                 self.scan.borrow_mut().expired(clock_now());
                 self.login_expired();
@@ -3140,6 +4985,7 @@ impl Session {
     }
 
     fn show_history(&self, scan: &history::SavedScan) {
+        self.window.global::<State>().set_private_history(false);
         *self.timeline.borrow_mut() = scan.timeline.clone();
         self.show_card(scan);
         self.show_coverage(scan);
@@ -3247,8 +5093,24 @@ impl Session {
         });
     }
 
+    fn choose_history(&self, private: bool) {
+        let state = self.window.global::<State>();
+        state.set_private_history(private && state.get_restored_history_available());
+        state.set_history_view(0);
+        if !matches!(self.opened.get(), Opened::Restored) {
+            state.set_score_open(false);
+        }
+        state.set_medal_card_show(false);
+        self.redraw_history();
+        self.fetch_history_covers();
+    }
+
     fn shown_timeline(&self) -> Option<osu_scans_app::timeline::SavedTimeline> {
-        self.timeline.borrow().clone()
+        if self.window.global::<State>().get_private_history() {
+            self.restored_history.borrow().clone()
+        } else {
+            self.timeline.borrow().clone()
+        }
     }
 
     fn redraw_history(&self) {
@@ -3295,6 +5157,11 @@ impl Session {
             self.cancel.borrow().store(true, Ordering::Relaxed);
             self.scan.borrow_mut().logged_out();
         }
+        if state.get_maps_finding() {
+            self.logged_out.set(true);
+            self.stop_finding.store(true, Ordering::Relaxed);
+            state.set_maps_find_summary("Stopping the search\u{2026}".into());
+        }
         let login = self
             .login
             .borrow()
@@ -3323,11 +5190,15 @@ impl Session {
     }
 
     fn disconnect(&self) {
+        self.clear_restore();
         let state = self.window.global::<State>();
         *self.credentials.borrow_mut() = None;
         self.change_settings(|settings| settings.player = None);
         state.set_own_keys(false);
         state.set_logged_in(false);
+        state.set_restore_maps_time("".into());
+        state.set_restore_scores_time("".into());
+        self.dismiss_report();
         self.epoch.set(self.epoch.get() + 1);
         self.player.set(None);
         self.show_guest();
@@ -3369,6 +5240,18 @@ fn share_picture(courier: &Courier, login: &Login, image: &ShareImage) -> Result
         Ok(_) => Err("the osu!Scans server gave an unexpected answer".to_owned()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+type FinderMaker =
+    Arc<dyn Fn(Arc<AtomicBool>) -> Box<dyn MapSource<Error = ApiError>> + Send + Sync>;
+
+fn art_songs(root: Option<&Path>) -> Option<PathBuf> {
+    let osu = root?;
+    setup::songs_dir(osu, &setup::read_user_config(osu)).ok()
+}
+
+fn maps_word(count: usize) -> &'static str {
+    if count == 1 { "map" } else { "maps" }
 }
 
 fn on_ui(weak: &Weak<MainWindow>, action: impl FnOnce(&Rc<Session>) + Send + 'static) {
@@ -3461,7 +5344,9 @@ mod tests {
     use osu_scans_app::pipeline::PotentialResult;
     use osu_scans_app::session::{self as stored, Session as Login};
 
-    use super::{Access, Lookup, Session, Uploading, login_fallback};
+    use super::{
+        Access, Ending, Fetched, Lookup, Progress, Session, Skip, Uploading, login_fallback,
+    };
     use crate::account::Profile;
     use crate::scan::{LOGIN_EXPIRED, NEEDS_ACCOUNT};
     use crate::send::{Call, Reply};
@@ -3617,8 +5502,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_failed_signed_in_scan_offers_a_report() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.begin_scan();
+        session.handle(super::Message::Failed("offline".into()));
+        assert!(!state.get_report_available());
+        session.credentials.take();
+        session.login.replace(Some(login()));
+        session.settings.borrow_mut().terms_agreed = Some(setup::TERMS_VERSION.to_owned());
+        state.set_logged_in(true);
+        session.begin_scan();
+        session.handle(super::Message::Failed("offline".into()));
+        assert!(state.get_report_available());
+        assert!(!state.get_report_sending());
+        session.complain("Choose a folder");
+        assert!(!state.get_report_available());
+        session.begin_scan();
+        session.handle(super::Message::Cancelled);
+        assert!(!state.get_report_available());
+    }
+
+    #[test]
     fn a_saved_login_for_another_server_is_not_restored() {
         let _files = files();
+        let _home = isolate_environment();
         let path = setup::session_file().unwrap();
         stored::save(
             &path,
@@ -3682,6 +5590,7 @@ mod tests {
         std::fs::write(avatars.join(id.to_string()), png()).unwrap();
         Profile::from_player(&Player {
             id,
+            played_maps: None,
             names: vec![name.into()],
             pp: Some(1.0),
             accuracy: Some(99.0),
@@ -4004,6 +5913,7 @@ mod tests {
 
     #[test]
     fn a_found_player_replaces_the_name_and_is_remembered() {
+        let _files = files();
         let (window, session, _root) = keyless(650.0);
         let state = window.global::<State>();
         state.set_editing_name(true);
@@ -4045,6 +5955,7 @@ mod tests {
     fn digits_are_tried_as_an_id_first_then_as_a_name() {
         let player = |id| Player {
             id,
+            played_maps: None,
             names: vec!["Found".into()],
             pp: None,
             accuracy: None,
@@ -4634,6 +6545,7 @@ mod tests {
 
     #[test]
     fn new_plays_in_the_pictures_view_draw_the_pictures_again() {
+        let _files = files();
         let (window, session, _fixture, _root) = pictures_shown_with_a_missing_renderer(true);
         window.global::<State>().set_scores_pending("20".into());
         session.commit_pending_scores();
@@ -4656,11 +6568,13 @@ mod tests {
 
     #[test]
     fn the_same_plays_in_the_pictures_view_draw_nothing() {
+        let _files = files();
         commit_draws_nothing(true, "10");
     }
 
     #[test]
     fn new_plays_in_the_table_view_draw_nothing() {
+        let _files = files();
         commit_draws_nothing(false, "20");
     }
 
@@ -4677,9 +6591,11 @@ mod tests {
             lost_ranked: 0,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         }
     }
 
@@ -5116,6 +7032,7 @@ mod tests {
 
     #[test]
     fn the_window_opens_wide_and_comes_back_at_the_size_it_was_left() {
+        let _files = files();
         let (window, session, _root) = session(1100.0);
         let fresh = MainWindow::new().unwrap();
         fresh.show().unwrap();
@@ -5398,6 +7315,7 @@ mod tests {
             super::new_in("7.27.1"),
             Some("Unranked PP and osu!lazer support")
         );
+        assert_eq!(super::new_in("7.27.2"), Some("Restore maps and scores"));
         assert_eq!(super::new_in("7.27.0"), None);
         assert_eq!(
             super::update_note("7.27.1"),
@@ -6021,6 +7939,7 @@ mod tests {
         assert_eq!(state.get_scan_player(), "Synthetic");
         let mut profile = Profile::from_player(&Player {
             id: scan.player_id,
+            played_maps: None,
             names: vec!["Synthetic".into()],
             pp: Some(1.0),
             accuracy: Some(99.0),
@@ -6049,7 +7968,7 @@ mod tests {
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&window, label).count()
         };
         assert_eq!(shown("Replays here start in Jul 2021"), 1);
-        assert!(shown("earliest here") > 0);
+        assert!(shown("earliest known") > 0);
         assert_eq!(shown("first"), 0);
         let kpis: Vec<(String, String)> = state
             .get_history_kpis()
@@ -6078,7 +7997,7 @@ mod tests {
             i_slint_backend_testing::ElementHandle::find_by_accessible_label(&window, label).count()
         };
         assert!(shown("first") > 0);
-        assert_eq!(shown("earliest here"), 0);
+        assert_eq!(shown("earliest known"), 0);
         assert_eq!(state.get_history_note(), "");
         assert_eq!(state.get_summary_earned(), "1,200");
     }
@@ -6167,7 +8086,7 @@ mod tests {
     fn covers_from_a_stub(session: &Session) -> Asked {
         let (sent, asked) = std::sync::mpsc::channel();
         *session.cover_fetcher.borrow_mut() = Some(std::sync::Arc::new(
-            move |keys: &[crate::share::rasters::CoverKey], dir: &Path| {
+            move |keys: &[crate::share::rasters::CoverKey], dir: &Path, _| {
                 std::fs::create_dir_all(dir).unwrap();
                 for key in keys {
                     image::RgbImage::from_pixel(64, 18, image::Rgb([120, 90, 200]))
@@ -6220,6 +8139,30 @@ mod tests {
             .count(),
             1
         );
+    }
+
+    #[test]
+    fn score_banners_and_milestones_accept_a_restore_card_without_fetching() {
+        let _files = files();
+        let (window, session, _root) = session(650.0);
+        forget_covers();
+        let dir = osu_scans_app::cache::covers_dir().unwrap();
+        std::fs::create_dir_all(dir.join("cards")).unwrap();
+        image::RgbImage::from_pixel(400, 140, image::Rgb([140, 65, 123]))
+            .save(dir.join("cards/4242.jpg"))
+            .unwrap();
+        let asked = covers_from_a_stub(&session);
+        let mut scan = saved_scan();
+        scan.timeline = Some(small_timeline());
+        session.show_scan(0, None, &scan);
+        session.show_banner(Some(4242), true);
+        assert!(window.global::<State>().get_score_has_banner());
+        assert!(
+            asked
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err()
+        );
+        assert!(!dir.join("4242.jpg").exists());
     }
 
     #[test]
@@ -6333,8 +8276,1000 @@ mod tests {
         );
     }
 
+    fn maps_scan() -> osu_scans_app::history::SavedScan {
+        use osu_scans_core::missing::{MissingMaps, MissingSet};
+
+        let mut scan = saved_scan();
+        scan.missing = Some(MissingMaps {
+            sets: vec![
+                MissingSet {
+                    set_id: 77,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["a".repeat(32)],
+                    plays: 3,
+                },
+                MissingSet {
+                    set_id: 88,
+                    beatmap_ids: Vec::new(),
+                    md5s: vec!["b".repeat(32)],
+                    plays: 1,
+                },
+            ],
+            unknown: 4,
+            unlisted: Vec::new(),
+            titles: [(77, "Camellia - Ghost".to_owned())].into(),
+            download_disabled: Default::default(),
+        });
+        scan
+    }
+
+    #[test]
+    fn restore_maps_saves_into_the_songs_folder_of_the_osu_config() {
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let osu = root.path().join("osu");
+        std::fs::create_dir_all(osu.join("Maps")).unwrap();
+        std::fs::write(osu.join("osu!.Lemon.cfg"), "BeatmapDirectory = Maps\r\n").unwrap();
+        state.set_osu_dir(osu.to_string_lossy().as_ref().into());
+        assert_eq!(session.maps_folder(), Some(osu.join("Maps")));
+        state.set_osu_dir("".into());
+        assert_eq!(session.maps_folder(), None);
+        session.show_scan(0, None, &maps_scan());
+        session.download_maps();
+        assert!(!state.get_maps_busy());
+        assert_eq!(state.get_maps_summary(), "Choose the osu! folder first");
+    }
+
+    #[test]
+    fn changing_client_drops_stale_map_rows_and_lazer_never_writes_to_stable() {
+        let _guard = files();
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let songs = songs_in(root.path(), &state);
+        state.set_client(1);
+        state.set_restore_saved(true);
+        state.set_restored(true);
+        session.show_missing(maps_scan().missing.as_ref());
+        state.set_maps_busy(true);
+        session.choose_client(2);
+        assert_eq!(state.get_client(), 1);
+        state.set_maps_busy(false);
+        session.choose_client(2);
+        assert_eq!(state.get_client(), 2);
+        assert_eq!(state.get_maps_count(), 0);
+        assert!(state.get_restore_saved() && !state.get_restored());
+        assert_eq!(session.maps_folder(), None);
+        session.choose_client(3);
+        assert_eq!(session.maps_folder(), Some(songs));
+    }
+
+    #[test]
+    fn restore_filters_and_set_navigation_preserve_the_download_selection() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        state.set_logged_in(true);
+        state.set_feature(3);
+        state.set_restored(true);
+        state.set_osu_dir("/game".into());
+        session.show_missing(maps_scan().missing.as_ref());
+        assert_eq!(state.get_maps().row_count(), 2);
+        state.invoke_pick_map(77, true);
+        assert_eq!(state.get_maps_picked(), 1);
+        state.set_restore_scores_open(false);
+        state.set_restore_map_query("ghost".into());
+        state.invoke_filter_restore();
+        assert_eq!(state.get_filtered_sets().row_count(), 1);
+        assert_eq!(state.get_visible_sets().row_count(), 1);
+        assert_eq!(state.get_visible_sets().row_data(0).unwrap().set_id, 77);
+        state.set_restore_map_query("missing title".into());
+        state.invoke_filter_restore();
+        assert_eq!(state.get_visible_sets().row_count(), 0);
+        session.opened.set(super::Opened::Restored);
+        state.set_restore_target(88);
+        state.set_score_open(true);
+        session.choose_history(false);
+        assert!(state.get_score_open());
+        state.invoke_show_score_set();
+        assert!(!state.get_score_open());
+        assert_eq!(state.get_restore_highlight(), 88);
+        assert_eq!(state.get_restore_map_y(), -64.0);
+        assert!(!state.get_restore_scores_open());
+        assert_eq!(state.get_maps_picked(), 1);
+        state.invoke_review_download();
+        assert!(!state.get_download_detail().contains("Camellia - Ghost"));
+        assert!(state.get_download_detail().ends_with("Songs"));
+        assert!(!state.get_download_detail().contains("Beatmap set 88"));
+        assert!(!state.get_maps_downloading());
+        state.set_restore_map_query("gHoSt".into());
+        state.invoke_filter_restore();
+        assert_eq!(state.get_visible_sets().row_count(), 1);
+        state.invoke_pick_map(77, false);
+        assert!(!state.get_visible_sets().row_data(0).unwrap().picked);
+        state.invoke_pick_all_maps(true);
+        assert_eq!(state.get_maps_picked(), 1);
+        assert_eq!(state.get_visible_picked(), 1);
+        state.set_restore_map_query("".into());
+        state.invoke_sort_sets();
+        assert_eq!(state.get_visible_sets().row_data(0).unwrap().set_id, 88);
+        assert!(state.get_visible_sets().row_data(1).unwrap().picked);
+        session.clear_restore();
+        assert!(state.get_restore_query().is_empty());
+        assert_eq!(state.get_restore_target(), 0);
+        assert_eq!(state.get_visible_sets().row_count(), 0);
+    }
+
+    #[test]
+    fn moving_the_viewport_restarts_the_delay_and_stops_pending_cards() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.set_logged_in(true);
+        session.show_missing(maps_scan().missing.as_ref());
+        session.visible_maps(0, 1);
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(220));
+        assert!(session.pending_covers.running());
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        session.card_stop.replace(Some(stop.clone()));
+        session.visible_maps(1, 1);
+        assert!(stop.load(std::sync::atomic::Ordering::Relaxed));
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(220));
+        assert!(session.pending_covers.running());
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(81));
+        assert!(!session.pending_covers.running());
+    }
+
+    #[test]
+    fn restored_map_covers_follow_the_viewport_and_never_repeat_visible_ids() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.set_logged_in(true);
+        state.set_restored(true);
+        let mut missing = maps_scan().missing.unwrap();
+        missing.sets = (1..=2472)
+            .map(|id| osu_scans_core::missing::MissingSet {
+                set_id: id,
+                beatmap_ids: Vec::new(),
+                md5s: Vec::new(),
+                plays: 1,
+            })
+            .collect();
+        session.show_missing(Some(&missing));
+        session.visible_maps(0, 5);
+        assert_eq!(
+            session.visible_cover_requests(),
+            [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
+        );
+        assert!(session.visible_cover_requests().is_empty());
+        let rows = state.get_maps();
+        let mut first = rows.row_data(0).unwrap();
+        first.has_cover = true;
+        rows.set_row_data(0, first);
+        session.visible_maps(3, 5);
+        assert!(!rows.row_data(0).unwrap().has_cover);
+        assert_eq!(session.visible_cover_requests(), [(5, 6), (6, 7), (7, 8)]);
+        session.visible_maps(0, 5);
+        assert!(rows.row_data(0).unwrap().has_cover);
+        assert_eq!(session.visible_cover_requests(), [(1, 2), (2, 3)]);
+        session
+            .card_source
+            .set(Some(|| panic!("unexpected request")));
+        assert!(session.visible_cover_fetcher().is_some());
+        state.set_offline_preview(true);
+        assert!(session.visible_cover_fetcher().is_none());
+        session.visible_maps(2471, 6);
+        assert_eq!(session.visible_cover_requests(), [(2471, 2472)]);
+        state.set_logged_in(false);
+        state.set_restore_scores_open(true);
+        session.visible_maps(100, 5);
+        assert_eq!(session.visible_cover_requests().len(), 5);
+        state.set_feature(2);
+        session.visible_maps(0, 7);
+        assert!(session.visible_cover_requests().is_empty());
+        session.clear_restore();
+        assert!(session.covers_requested.borrow().is_empty());
+    }
+
+    #[test]
+    fn restored_history_uses_the_milestones_view_without_overwriting_a_scan() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        let mut scan = maps_scan();
+        let normal = small_timeline();
+        let mut private = normal.clone();
+        private.firsts_then[0].title = "Restored only".into();
+        private.partial = true;
+        scan.timeline = Some(normal.clone());
+        session.show_history(&scan);
+        session.restored_history.replace(Some(private));
+        state.set_restored_history_available(true);
+        session.choose_history(true);
+        assert!(state.get_private_history() && state.get_history_ready());
+        assert!(
+            session.shown_timeline().unwrap().firsts_then[0]
+                .title
+                .starts_with("Restored only")
+        );
+        assert_eq!(session.timeline.borrow().as_ref(), Some(&normal));
+        assert_eq!(scan.timeline.as_ref(), Some(&normal));
+        session.choose_history(false);
+        assert!(!state.get_private_history());
+        assert!(
+            session.shown_timeline().unwrap().firsts_then[0]
+                .title
+                .starts_with("Song")
+        );
+        session.choose_history(true);
+        session.clear_restore();
+        assert!(!state.get_private_history());
+        assert!(!state.get_restored_history_available());
+        assert_eq!(session.shown_timeline(), Some(normal));
+    }
+
+    #[test]
+    fn a_missing_set_shows_its_cover_once_the_cover_is_saved() {
+        let _files = files();
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        let dir = osu_scans_app::cache::covers_dir().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::from_pixel(900, 250, image::Rgb([120, 90, 200]))
+            .save(dir.join("77.jpg"))
+            .unwrap();
+        session.show_scan(0, None, &maps_scan());
+        let covers: Vec<(i32, bool)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.set_id, row.has_cover))
+            .collect();
+        assert_eq!(covers, [(77, true), (88, false)]);
+        let strip = state.get_maps().row_data(0).unwrap().cover.size();
+        assert_eq!(
+            (strip.width, strip.height),
+            (
+                crate::share::rasters::STRIP_WIDTH,
+                crate::share::rasters::STRIP_HEIGHT
+            )
+        );
+        image::RgbImage::from_pixel(900, 250, image::Rgb([40, 90, 200]))
+            .save(dir.join("88.jpg"))
+            .unwrap();
+        session.map_covers_saved();
+        assert!(state.get_maps().row_data(1).unwrap().has_cover);
+    }
+
+    fn songs_in(root: &Path, state: &State) -> PathBuf {
+        let songs = root.join("osu").join("Songs");
+        std::fs::create_dir_all(&songs).unwrap();
+        state.set_osu_dir(root.join("osu").to_string_lossy().as_ref().into());
+        songs
+    }
+
+    #[test]
+    fn a_scan_lists_its_missing_sets_on_maps() {
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let osu = songs_in(root.path(), &state);
+        std::fs::create_dir_all(osu.join("88 Artist - Title")).unwrap();
+        session.show_scan(0, None, &maps_scan());
+        assert!(state.get_maps_ready());
+        assert_eq!(state.get_tile_maps(), "2");
+        assert_eq!(state.get_maps_empty_title(), "");
+        assert_eq!(
+            state.get_maps_unknown(),
+            "4 maps can't be restored: deleted or changed on osu!"
+        );
+        assert_eq!(state.get_maps_lookup(), "");
+        assert_eq!(state.get_maps_button(), "Download 2 sets");
+        let rows: Vec<(i32, String, String, String)> = state
+            .get_maps()
+            .iter()
+            .map(|row| {
+                (
+                    row.set_id,
+                    row.title.to_string(),
+                    row.plays.to_string(),
+                    row.state.to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (77, "Camellia - Ghost".into(), "3 plays".into(), "".into()),
+                (
+                    88,
+                    "Beatmap set 88".into(),
+                    "1 play".into(),
+                    "already downloaded".into()
+                )
+            ]
+        );
+        session.show_scan(0, None, &saved_scan());
+        assert!(!state.get_maps_ready());
+        assert_eq!(state.get_tile_maps(), "");
+    }
+
+    #[test]
+    fn a_set_whose_download_osu_disabled_says_so_when_no_mirror_has_it() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        let mut scan = maps_scan();
+        scan.missing.as_mut().unwrap().download_disabled = [88].into();
+        session.show_scan(0, None, &scan);
+        state.set_maps_busy(true);
+        session.map_progress((77, false), 2, &Progress::Done(Fetched::NotOnMirrors));
+        session.map_progress((88, true), 2, &Progress::Done(Fetched::NotOnMirrors));
+        let rows: Vec<(String, i32)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.state.to_string(), row.tone))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("not on mirrors".into(), 2),
+                ("download disabled on osu!".into(), 2)
+            ]
+        );
+        session.maps_done(
+            &[(77, false), (88, true)],
+            &[Fetched::NotOnMirrors, Fetched::NotOnMirrors],
+        );
+        assert_eq!(
+            state.get_maps_summary(),
+            "1 not on mirrors, 1 with its download disabled on osu!"
+        );
+        session.maps_done(
+            &[(77, true), (88, true)],
+            &[Fetched::NotOnMirrors, Fetched::WrongMaps],
+        );
+        assert_eq!(
+            state.get_maps_summary(),
+            "2 with their downloads disabled on osu!"
+        );
+    }
+
+    struct NoMirror;
+
+    impl osu_scans_app::archives::Mirror for NoMirror {
+        fn fetch(&mut self, _url: &str) -> anyhow::Result<osu_scans_app::archives::Answer> {
+            Err(anyhow::anyhow!("offline"))
+        }
+    }
+
+    #[test]
+    fn profile_only_download_requires_a_pick_and_installs_the_chosen_difficulty() {
+        use osu_scans_app::archives::{Answer, Mirror};
+        use std::io::{Cursor, Write};
+        struct Download;
+        impl Mirror for Download {
+            fn fetch(&mut self, url: &str) -> anyhow::Result<Answer> {
+                assert!(url.ends_with("/77"));
+                let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+                writer.start_file("song.osu", zip::write::SimpleFileOptions::default())?;
+                writer.write_all(b"osu file format v14\n[Metadata]\nArtist:Artist\nTitle:Demo\nBeatmapSetID:77\nBeatmapID:171\n")?;
+                Ok(Answer::Archive(writer.finish()?.into_inner()))
+            }
+        }
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        state.set_restored(true);
+        state.set_logged_in(true);
+        let songs = songs_in(root.path(), &state);
+        *session.mirror.borrow_mut() =
+            std::sync::Arc::new(|| Box::new(Download) as Box<dyn Mirror>);
+        let mut missing = maps_scan().missing.unwrap();
+        for set in &mut missing.sets {
+            set.md5s.clear();
+            set.beatmap_ids.push(171);
+        }
+        session.show_missing(Some(&missing));
+        missing.sets[1].md5s.push("a".repeat(32));
+        session.show_missing(Some(&missing));
+        assert_eq!(state.get_maps_picked(), 0);
+        state.invoke_download_maps();
+        assert!(!state.get_maps_busy());
+        state.invoke_pick_map(77, true);
+        session.show_missing(Some(&missing));
+        assert_eq!(state.get_maps_picked(), 1);
+        state.invoke_download_maps();
+        assert!(state.get_maps_downloading());
+        assert!(session.prepare_scan().is_none());
+        let target = songs.join("77 Artist - Demo/song.osu");
+        for _ in 0..200 {
+            if target.is_file() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(target.is_file());
+        assert_eq!(songs.read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn only_the_ticked_sets_are_downloaded_and_counted_on_the_button() {
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        songs_in(root.path(), &state);
+        *session.mirror.borrow_mut() =
+            std::sync::Arc::new(|| Box::new(NoMirror) as Box<dyn osu_scans_app::archives::Mirror>);
+        session.show_scan(0, None, &maps_scan());
+        assert_eq!(state.get_maps_button(), "Download 2 sets");
+        state.invoke_pick_map(77, false);
+        let ticks: Vec<(i32, bool)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.set_id, row.picked))
+            .collect();
+        assert_eq!(ticks, [(77, false), (88, true)]);
+        assert_eq!(state.get_maps_picked(), 1);
+        assert_eq!(state.get_maps_button(), "Download 1 set");
+        session.show_scan(0, None, &maps_scan());
+        assert!(!state.get_maps().row_data(0).unwrap().picked);
+        let picked: Vec<u32> = session.picked_sets().iter().map(|set| set.set_id).collect();
+        assert_eq!(picked, [88]);
+        session.download_maps();
+        assert_eq!(state.get_maps_summary(), "Downloading 1 set\u{2026}");
+        state.set_maps_busy(false);
+        state.invoke_pick_all_maps(false);
+        assert_eq!(state.get_maps_picked(), 0);
+        assert_eq!(state.get_maps_button(), "Select the sets to download");
+        state.invoke_pick_all_maps(true);
+        assert_eq!(state.get_maps_picked(), 2);
+        assert_eq!(state.get_maps_button(), "Download 2 sets");
+    }
+
+    #[test]
+    fn fetched_sets_update_their_rows_and_the_summary() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.show_scan(0, None, &maps_scan());
+        state.set_maps_busy(true);
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Done(Fetched::Saved(PathBuf::from("77 Song"))),
+        );
+        session.map_progress((88, false), 2, &Progress::Done(Fetched::NotOnMirrors));
+        let rows: Vec<(String, i32)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.state.to_string(), row.tone))
+            .collect();
+        assert_eq!(
+            rows,
+            [("downloaded".into(), 1), ("not on mirrors".into(), 2)]
+        );
+        assert!(!state.get_maps_restart());
+        session.maps_done(
+            &[(77, false), (88, false)],
+            &[
+                Fetched::Saved(PathBuf::from("77 Song")),
+                Fetched::NotOnMirrors,
+            ],
+        );
+        assert!(!state.get_maps_busy());
+        assert_eq!(state.get_maps_summary(), "1 downloaded, 1 not on mirrors");
+        assert!(state.get_maps_restart());
+        let ticks: Vec<(i32, bool)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.set_id, row.picked))
+            .collect();
+        assert_eq!(ticks, [(77, false), (88, true)]);
+        assert_eq!(state.get_maps_button(), "Download 1 set");
+    }
+
+    #[test]
+    fn a_running_download_survives_showing_another_scan() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.show_scan(0, None, &maps_scan());
+        state.set_maps_busy(true);
+        let mut other = maps_scan();
+        other.missing.as_mut().unwrap().sets.remove(0);
+        session.show_scan(0, None, &other);
+        assert!(state.get_maps_busy());
+        session.map_progress((77, false), 2, &Progress::Done(Fetched::NotOnMirrors));
+        session.map_progress((88, false), 2, &Progress::Done(Fetched::Present));
+        let rows: Vec<(i32, String)> = state
+            .get_maps()
+            .iter()
+            .map(|row| (row.set_id, row.state.to_string()))
+            .collect();
+        assert_eq!(rows, [(88, "already downloaded".into())]);
+        assert_eq!(
+            state.get_maps_summary(),
+            "Downloading 2 sets\u{2026} 2 done"
+        );
+    }
+
+    fn unlisted_scan() -> osu_scans_app::history::SavedScan {
+        use osu_scans_core::missing::UnlistedMap;
+
+        let mut scan = maps_scan();
+        let missing = scan.missing.as_mut().unwrap();
+        missing.unknown = 3;
+        missing.unlisted = ["x", "y"]
+            .map(|md5| UnlistedMap {
+                md5: md5.repeat(32),
+                beatmap_id: None,
+                plays: 1,
+            })
+            .to_vec();
+        scan
+    }
+
+    #[test]
+    fn found_sets_join_the_maps_list_and_the_saved_scan() {
+        use osu_scans_core::missing::{MissingMaps, MissingSet};
+
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let scan = unlisted_scan();
+        let folder = history::save(root.path(), &scan).unwrap();
+        session.show_scan(0, Some(folder.clone()), &scan);
+        let mut sets = scan.missing.as_ref().unwrap().sets.clone();
+        sets.push(MissingSet {
+            set_id: 90,
+            beatmap_ids: Vec::new(),
+            md5s: vec!["x".repeat(32)],
+            plays: 1,
+        });
+        let found = MissingMaps {
+            sets,
+            unknown: 1,
+            unlisted: Vec::new(),
+            titles: scan.missing.as_ref().unwrap().titles.clone(),
+            download_disabled: Default::default(),
+        };
+        session.sets_found(Some(folder.clone()), (3, 2), found.clone(), None);
+        assert_eq!(state.get_maps().row_count(), 3);
+        assert_eq!(state.get_maps_count(), 3);
+        assert!(!state.get_maps_busy());
+        assert_eq!(
+            state.get_maps_find_summary(),
+            "Found sets for 2 maps; 1 map can't be restored"
+        );
+        assert_eq!(
+            state.get_maps_unknown(),
+            "1 map can't be restored: deleted or changed on osu!"
+        );
+        assert_eq!(history::load(&folder).unwrap().missing, Some(found));
+    }
+
+    #[test]
+    fn a_search_that_ends_early_says_why_and_how_far_it_came() {
+        use osu_scans_core::missing::{MissingMaps, UnlistedMap};
+
+        let (window, session, root) = keyless(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        let scan = unlisted_scan();
+        let folder = history::save(root.path(), &scan).unwrap();
+        session.show_scan(0, Some(folder.clone()), &scan);
+        let left = |count: usize, unknown: usize| MissingMaps {
+            unknown,
+            unlisted: (0..count)
+                .map(|index| UnlistedMap {
+                    md5: format!("{index:032}"),
+                    beatmap_id: None,
+                    plays: 1,
+                })
+                .collect(),
+            ..MissingMaps::default()
+        };
+        let ends = [
+            (Ending::Stopped, "Search stopped. 349 of 548 maps checked"),
+            (
+                Ending::LogIn,
+                "Search stopped: log in again. 349 of 548 maps checked",
+            ),
+            (
+                Ending::Failed("osu! did not answer".into()),
+                "Search stopped: osu! did not answer. 349 of 548 maps checked",
+            ),
+        ];
+        for (ending, said) in ends {
+            session.sets_found(
+                Some(folder.clone()),
+                (548, 548),
+                left(199, 548),
+                Some(ending),
+            );
+            assert_eq!(state.get_maps_find_summary(), said);
+            assert!(!state.get_maps_busy() && !state.get_maps_finding());
+        }
+        session.sets_found(
+            Some(folder.clone()),
+            (548, 548),
+            left(199, 547),
+            Some(Ending::Stopped),
+        );
+        assert_eq!(
+            state.get_maps_find_summary(),
+            "Search stopped. 349 of 548 maps checked, sets found for 1"
+        );
+        let saved = history::load(&folder).unwrap().missing.unwrap();
+        assert_eq!(saved.unlisted.len(), 199);
+        session.sets_found(
+            Some(folder),
+            (199, 199),
+            left(0, 199),
+            Some(Ending::Stopped),
+        );
+        assert_eq!(state.get_maps_lookup(), "");
+    }
+
+    #[test]
+    fn logging_out_stops_the_search_for_sets_and_asks_to_log_in_again() {
+        let _files = files();
+        let (window, session, root) = keyless(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        let scan = unlisted_scan();
+        let folder = history::save(root.path(), &scan).unwrap();
+        session.show_scan(0, Some(folder.clone()), &scan);
+        *session.finder.borrow_mut() = Some(std::sync::Arc::new(|_| Box::new(NoSets)));
+        state.invoke_find_sets();
+        assert!(state.get_maps_finding());
+        state.invoke_ask_logout();
+        assert!(
+            session
+                .stop_finding
+                .load(std::sync::atomic::Ordering::Relaxed)
+        );
+        let missing = scan.missing.clone().unwrap();
+        session.sets_found(Some(folder), (3, 2), missing, Some(Ending::Stopped));
+        assert_eq!(
+            state.get_maps_find_summary(),
+            "Search stopped: log in again. 0 of 2 maps checked"
+        );
+        *session.finder.borrow_mut() = None;
+        state.invoke_find_sets();
+        assert!(!state.get_maps_busy());
+        assert_eq!(state.get_maps_find_summary(), "Log in to find them");
+    }
+
+    #[test]
+    fn answers_are_kept_while_the_search_still_runs() {
+        use osu_scans_core::missing::MissingMaps;
+
+        let (_window, session, root) = session(650.0);
+        let scan = unlisted_scan();
+        let folder = history::save(root.path(), &scan).unwrap();
+        session.show_scan(0, Some(folder.clone()), &scan);
+        let path = root.path().join("maps.json");
+        let mut catalog = osu_scans_core::maps::MapCatalog::default();
+        catalog.insert("x".repeat(32), osu_scans_core::maps::MapInfo::unknown());
+        let left = MissingMaps {
+            unknown: 3,
+            unlisted: scan.missing.as_ref().unwrap().unlisted[1..].to_vec(),
+            ..MissingMaps::default()
+        };
+        super::keep_answers(&path, Some(&folder), &catalog, &left).unwrap();
+        let saved = osu_scans_core::maps::MapCatalog::load(&path).unwrap();
+        assert!(saved.get(&"x".repeat(32)).is_some());
+        assert_eq!(history::load(&folder).unwrap().missing, Some(left));
+        super::keep_answers(&path, None, &catalog, &MissingMaps::default()).unwrap();
+    }
+
+    #[test]
+    fn found_sets_go_to_the_scan_they_were_looked_up_for() {
+        use osu_scans_core::missing::{MissingMaps, MissingSet};
+
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        let scan = unlisted_scan();
+        let first = history::save(&root.path().join("a"), &scan).unwrap();
+        let other = maps_scan();
+        let second = history::save(&root.path().join("b"), &other).unwrap();
+        session.show_scan(0, Some(second.clone()), &other);
+        let rows_before = state.get_maps().row_count();
+        let found = MissingMaps {
+            sets: vec![MissingSet {
+                set_id: 90,
+                beatmap_ids: Vec::new(),
+                md5s: vec!["x".repeat(32)],
+                plays: 1,
+            }],
+            unknown: 0,
+            unlisted: Vec::new(),
+            titles: Default::default(),
+            download_disabled: Default::default(),
+        };
+        session.sets_found(Some(first.clone()), (3, 2), found.clone(), None);
+        assert_eq!(history::load(&first).unwrap().missing, Some(found));
+        assert_eq!(history::load(&second).unwrap().missing, other.missing);
+        assert_eq!(state.get_maps().row_count(), rows_before);
+        assert!(!state.get_maps_busy());
+    }
+
+    #[test]
+    fn the_search_of_maps_goes_from_find_to_found() {
+        use osu_scans_core::missing::MissingMaps;
+
+        let (window, session, root) = session(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        let mut scan = unlisted_scan();
+        scan.missing.as_mut().unwrap().unknown = 2;
+        let folder = history::save(root.path(), &scan).unwrap();
+        session.show_scan(0, Some(folder.clone()), &scan);
+        assert_eq!(state.get_maps_left(), 2);
+        assert_eq!(state.get_maps_find_button(), "Find maps");
+        assert!(!state.get_maps_found());
+        *session.finder.borrow_mut() = Some(std::sync::Arc::new(|_| Box::new(NoSets)));
+        state.invoke_find_sets();
+        assert_eq!(state.get_maps_find_progress(), 0.0);
+        session.sets_progress(1, 2);
+        assert_eq!(state.get_maps_find_progress(), 0.5);
+        assert_eq!(state.get_maps_find_summary(), "1 of 2");
+        let gone = MissingMaps {
+            unlisted: Vec::new(),
+            ..scan.missing.clone().unwrap()
+        };
+        session.sets_found(Some(folder), (2, 2), gone, None);
+        assert_eq!(state.get_maps_left(), 0);
+        assert!(state.get_maps_found());
+        assert_eq!(state.get_maps_lookup(), "");
+        session.show_scan(0, None, &maps_scan());
+        assert!(!state.get_maps_found(), "another scan starts over");
+    }
+
+    #[test]
+    fn one_map_is_one_map() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        let mut scan = unlisted_scan();
+        let missing = scan.missing.as_mut().unwrap();
+        missing.unlisted.truncate(1);
+        missing.unknown = 1;
+        session.show_scan(0, None, &scan);
+        assert_eq!(
+            state.get_maps_lookup(),
+            "1 map you played is not in Songs. Find out if osu! still has it."
+        );
+        scan.missing.as_mut().unwrap().unknown = 2;
+        session.show_scan(0, None, &scan);
+        assert_eq!(state.get_maps_lookup(), "1 map is left to find.");
+        let state_of = |unknown: usize, sets: bool| {
+            let mut scan = maps_scan();
+            let missing = scan.missing.as_mut().unwrap();
+            missing.unknown = unknown;
+            if !sets {
+                missing.sets.clear();
+            }
+            session.show_scan(0, None, &scan);
+            (
+                state.get_maps_empty_title().to_string(),
+                state.get_maps_unknown().to_string(),
+            )
+        };
+        assert_eq!(state_of(0, true), (String::new(), String::new()));
+        assert_eq!(state_of(0, false).0, "Every map you played is in Songs");
+        let (title, gone) = state_of(3, false);
+        assert_eq!(title, "Nothing to restore");
+        assert_eq!(gone, "3 maps can't be restored: deleted or changed on osu!");
+    }
+
+    #[test]
+    fn maps_still_to_look_up_are_told_apart_from_maps_osu_does_not_have() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.show_scan(0, None, &unlisted_scan());
+        assert_eq!(
+            state.get_maps_unknown(),
+            "1 map can't be restored: deleted or changed on osu!"
+        );
+        assert_eq!(state.get_maps_lookup(), "2 maps are left to find.");
+        assert_eq!(state.get_maps_find_button(), "Continue");
+        let mut waiting = unlisted_scan();
+        waiting.missing.as_mut().unwrap().unknown = 2;
+        session.show_scan(0, None, &waiting);
+        assert_eq!(state.get_maps_unknown(), "");
+        assert_eq!(
+            state.get_maps_lookup(),
+            "2 maps you played are not in Songs. Find the ones osu! still has."
+        );
+    }
+
+    #[test]
+    fn the_lookup_of_sets_waits_for_the_button_and_can_be_stopped() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.bind_extras(&state);
+        *session.finder.borrow_mut() = Some(std::sync::Arc::new(|_| Box::new(NoSets)));
+        session.show_scan(0, None, &maps_scan());
+        state.invoke_find_sets();
+        assert!(!state.get_maps_busy());
+        session.show_scan(0, None, &unlisted_scan());
+        state.invoke_maps_opened();
+        assert!(!state.get_maps_busy());
+        state.invoke_find_sets();
+        assert!(state.get_maps_busy());
+        assert!(state.get_maps_finding());
+        assert_eq!(state.get_maps_find_summary(), "0 of 2");
+        state.invoke_stop_finding();
+        assert!(
+            session
+                .stop_finding
+                .load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
+
+    #[test]
+    fn a_stopped_lookup_asks_osu_nothing_more() {
+        use osu_scans_core::maps::MapSource;
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut source = super::Stoppable {
+            inner: Box::new(NoSets),
+            stop: stop.clone(),
+        };
+        assert!(source.lookup("x").is_ok());
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(source.lookup("x"), Err(super::SetLookup::Stopped)));
+        assert!(source.batch(&[1]).is_err());
+        struct Cancelled;
+        impl MapSource for Cancelled {
+            type Error = osu_api::ApiError;
+            fn batch(
+                &mut self,
+                _: &[u32],
+            ) -> Result<Vec<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+                Err(osu_api::ApiError::Cancelled)
+            }
+            fn lookup(
+                &mut self,
+                _: &str,
+            ) -> Result<Option<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+                Err(osu_api::ApiError::LoginRequired)
+            }
+        }
+        let mut source = super::Stoppable {
+            inner: Box::new(Cancelled),
+            stop: Default::default(),
+        };
+        let ending = |error| super::Ending::from(error);
+        assert_eq!(ending(source.batch(&[1]).unwrap_err()), Ending::Stopped);
+        assert_eq!(ending(source.lookup("x").unwrap_err()), Ending::LogIn);
+    }
+
+    #[test]
+    fn the_search_passes_on_the_names_its_source_knows() {
+        use osu_scans_core::maps::MapSource;
+
+        struct Named;
+        impl osu_scans_core::maps::MapSource for Named {
+            type Error = osu_api::ApiError;
+
+            fn batch(
+                &mut self,
+                _: &[u32],
+            ) -> Result<Vec<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+                Ok(Vec::new())
+            }
+
+            fn lookup(
+                &mut self,
+                _: &str,
+            ) -> Result<Option<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+                Ok(None)
+            }
+
+            fn set_name(&self, set_id: u32) -> Option<String> {
+                (set_id == 88).then(|| "Yooh - MariannE".to_owned())
+            }
+        }
+        let source = super::Stoppable {
+            inner: Box::new(Named),
+            stop: Default::default(),
+        };
+        assert_eq!(source.set_name(88).as_deref(), Some("Yooh - MariannE"));
+        assert_eq!(source.set_name(89), None);
+    }
+
+    struct NoSets;
+
+    impl osu_scans_core::maps::MapSource for NoSets {
+        type Error = osu_api::ApiError;
+
+        fn batch(
+            &mut self,
+            _: &[u32],
+        ) -> Result<Vec<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+            Ok(Vec::new())
+        }
+
+        fn lookup(
+            &mut self,
+            _: &str,
+        ) -> Result<Option<osu_scans_core::maps::FetchedMap>, osu_api::ApiError> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn the_maps_rows_say_which_mirror_is_tried_and_what_happened() {
+        let (window, session, _root) = session(650.0);
+        let state = window.global::<State>();
+        session.show_scan(0, None, &maps_scan());
+        state.set_maps_busy(true);
+        let row = |state: &State<'_>| state.get_maps().row_data(0).unwrap().state.to_string();
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Trying {
+                host: "catboy.best",
+                after: None,
+            },
+        );
+        assert_eq!(row(&state), "from catboy.best\u{2026}");
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Trying {
+                host: "hinamizawa.ai",
+                after: Some(("catboy.best", Skip::NotThere)),
+            },
+        );
+        assert_eq!(
+            row(&state),
+            "not on catboy.best, trying hinamizawa.ai\u{2026}"
+        );
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Busy {
+                host: "hinamizawa.ai",
+                seconds: 30,
+            },
+        );
+        assert_eq!(row(&state), "hinamizawa.ai is busy, waiting 30 s\u{2026}");
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Trying {
+                host: "osu.direct",
+                after: Some(("hinamizawa.ai", Skip::NoAnswer)),
+            },
+        );
+        assert_eq!(
+            row(&state),
+            "hinamizawa.ai did not answer, trying osu.direct\u{2026}"
+        );
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Trying {
+                host: "beatconnect.io",
+                after: Some(("osu.direct", Skip::OtherVersions)),
+            },
+        );
+        assert_eq!(
+            row(&state),
+            "osu.direct has other versions only, trying beatconnect.io\u{2026}"
+        );
+        session.map_progress(
+            (77, false),
+            2,
+            &Progress::Done(Fetched::Saved(PathBuf::from("77 Song"))),
+        );
+        assert_eq!(row(&state), "downloaded");
+        assert_eq!(
+            state.get_maps_summary(),
+            "Downloading 2 sets\u{2026} 1 done"
+        );
+    }
+
     #[test]
     fn lost_stands_apart_and_swaps_lost_plays_for_the_kept_ones() {
+        let _files = files();
         use osu_scans_core::unranked_pp::Extra;
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
@@ -6442,6 +9377,7 @@ mod tests {
 
     #[test]
     fn the_top_ticks_of_unranked_pp_are_kept_for_the_pictures_and_the_next_start() {
+        let _files = files();
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
         let saved = || setup::load_settings(&setup::config_file().unwrap()).unranked_top;
@@ -6460,6 +9396,7 @@ mod tests {
 
     #[test]
     fn the_pictures_page_ticks_the_same_top_as_the_window() {
+        let _files = files();
         let (window, session, _root) = session(1440.0);
         let state = window.global::<State>();
         let labels = |chips: slint::ModelRc<crate::SourceChip>| {
@@ -6498,6 +9435,7 @@ mod tests {
 
     #[test]
     fn toggled_sources_count_the_top_again_and_stay_for_the_next_scan() {
+        let _files = files();
         let (window, session, _root) = session(650.0);
         let state = window.global::<State>();
         let scan = extras_scan();
@@ -7573,6 +10511,19 @@ mod tests {
             .unwrap()
             .text
             .to_string()
+    }
+
+    #[test]
+    fn offline_preview_never_queues_a_scan_for_publication() {
+        let (window, session, root) = keyless(650.0);
+        let state = window.global::<State>();
+        state.set_offline_preview(true);
+        let received = record_calls(&session);
+        begin(&session);
+        finished_scan(&session, root.path(), 110.8);
+        assert!(calls(&received, 0).is_empty());
+        assert!(!state.get_sending());
+        assert!(state.get_sent_state().is_empty());
     }
 
     #[test]

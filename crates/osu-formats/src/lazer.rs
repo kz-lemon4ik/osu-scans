@@ -3,7 +3,6 @@ use serde_json::{Map, Value};
 const ALWAYS_RANKED: [&str; 9] = ["MU", "AL", "AC", "PF", "NS", "SD", "BL", "TC", "SG"];
 const RANKED_AS_DEFAULT: [&str; 9] = ["NC", "DC", "EZ", "NF", "FL", "HR", "SO", "HD", "TD"];
 const RANKED_AT_DEFAULT_SPEED: [&str; 2] = ["DT", "HT"];
-const SPEED: &str = "speed_change";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LazerScore {
@@ -32,7 +31,7 @@ pub struct LazerMod {
 }
 
 impl LazerScore {
-    pub(crate) fn from_json(text: &[u8]) -> Option<Self> {
+    pub fn from_json(text: &[u8]) -> Option<Self> {
         let Value::Object(info) = serde_json::from_slice(text).ok()? else {
             return None;
         };
@@ -122,15 +121,13 @@ impl LazerMod {
         {
             return None;
         }
+        let acronym = acronym.to_ascii_uppercase();
         let settings = match value.get("settings") {
             None | Some(Value::Null) => Vec::new(),
-            Some(Value::Object(settings)) => names(settings),
+            Some(Value::Object(settings)) => changed_settings(&acronym, settings),
             Some(_) => return None,
         };
-        Some(Self {
-            acronym: acronym.to_ascii_uppercase(),
-            settings,
-        })
+        Some(Self { acronym, settings })
     }
 
     fn is_ranked(&self) -> bool {
@@ -138,12 +135,31 @@ impl LazerMod {
         ALWAYS_RANKED.contains(&acronym)
             || (RANKED_AS_DEFAULT.contains(&acronym) && self.settings.is_empty())
             || (RANKED_AT_DEFAULT_SPEED.contains(&acronym)
-                && !self.settings.iter().any(|name| name == SPEED))
+                && self.settings.iter().all(|name| name == "adjust_pitch"))
     }
 }
 
-fn names(settings: &Map<String, Value>) -> Vec<String> {
-    let mut names: Vec<String> = settings.keys().cloned().collect();
+fn default_setting(acronym: &str, key: &str, value: &Value) -> bool {
+    match (acronym, key) {
+        ("DT" | "NC", "speed_change") => value.as_f64() == Some(1.5),
+        ("HT" | "DC", "speed_change") => value.as_f64() == Some(0.75),
+        ("DT" | "HT", "adjust_pitch") | ("HD", "only_fade_approach_circles") => {
+            value.as_bool() == Some(false)
+        }
+        ("EZ", "retries") => value.as_u64() == Some(2),
+        ("FL", "follow_delay") => value.as_f64() == Some(120.0),
+        ("FL", "size_multiplier") => value.as_f64() == Some(1.0),
+        ("FL", "combo_based_size") => value.as_bool() == Some(true),
+        _ => false,
+    }
+}
+
+fn changed_settings(acronym: &str, settings: &Map<String, Value>) -> Vec<String> {
+    let mut names: Vec<String> = settings
+        .iter()
+        .filter(|(name, value)| !default_setting(acronym, name, value))
+        .map(|(name, _)| name.clone())
+        .collect();
     names.sort();
     names
 }
@@ -201,12 +217,35 @@ mod tests {
     }
 
     #[test]
+    fn explicit_standard_defaults_match_omitted_settings() {
+        for mods in [
+            r#"[{"acronym":"DT","settings":{"speed_change":1.5,"adjust_pitch":true}}]"#,
+            r#"[{"acronym":"NC","settings":{"speed_change":1.5}}]"#,
+            r#"[{"acronym":"HT","settings":{"speed_change":0.75,"adjust_pitch":false}}]"#,
+            r#"[{"acronym":"DC","settings":{"speed_change":0.75}}]"#,
+            r#"[{"acronym":"HD","settings":{"only_fade_approach_circles":false}}]"#,
+            r#"[{"acronym":"EZ","settings":{"retries":2}}]"#,
+            r#"[{"acronym":"FL","settings":{"follow_delay":120,"size_multiplier":1.0,"combo_based_size":true}}]"#,
+        ] {
+            assert!(score(mods).is_ranked(), "{mods}");
+        }
+    }
+
+    #[test]
     fn changed_settings_and_lazer_only_mods_are_unranked() {
         for mods in [
             r#"[{"acronym":"DT","settings":{"speed_change":1.3}}]"#,
             r#"[{"acronym":"HT","settings":{"speed_change":0.6}}]"#,
             r#"[{"acronym":"HD","settings":{"only_fade_approach_circles":true}}]"#,
             r#"[{"acronym":"NC","settings":{"speed_change":1.2}}]"#,
+            r#"[{"acronym":"DT","settings":{"speed_change":"1.5"}}]"#,
+            r#"[{"acronym":"DC","settings":{"speed_change":0.95}}]"#,
+            r#"[{"acronym":"EZ","settings":{"retries":1}}]"#,
+            r#"[{"acronym":"FL","settings":{"combo_based_size":false}}]"#,
+            r#"[{"acronym":"FL","settings":{"follow_delay":240}}]"#,
+            r#"[{"acronym":"FL","settings":{"size_multiplier":0.8}}]"#,
+            r#"[{"acronym":"HD","settings":{"unknown":false}}]"#,
+            r#"[{"acronym":"XX"}]"#,
             r#"[{"acronym":"CL"}]"#,
             r#"[{"acronym":"RX"}]"#,
             r#"[{"acronym":"DA","settings":{"approach_rate":10}}]"#,

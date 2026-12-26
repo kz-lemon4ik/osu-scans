@@ -121,3 +121,10 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         .map(char::from)
         .collect()
 }
+
+pub fn installed_maps(
+    osu: &Path,
+    songs: &Path,
+) -> Result<HashMap<String, LocalBeatmap>, ScanError> {
+    Ok(index_songs(osu, songs, LazerMaps::default(), &|_, _| {})?.beatmaps)
+}

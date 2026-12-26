@@ -391,7 +391,7 @@ fn with_table(
     played.with_fallback(&local)
 }
 
-fn local_maps(osu_dir: &Path, events: &mut dyn FnMut(Event)) -> MapCatalog {
+pub(crate) fn local_maps(osu_dir: &Path, events: &mut dyn FnMut(Event)) -> MapCatalog {
     let path = osu_dir.join("osu!.db");
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
@@ -458,7 +458,7 @@ fn add_missing_maps(
         )
     });
     if let Some(path) = catalog_path.as_ref().filter(|_| catalog != before) {
-        catalog.save(path)?;
+        keep_catalog(&mut catalog, path)?;
     }
     let report = report.map_err(|error| match error {
         MissingError::Source(error) => anyhow::Error::new(error),
@@ -536,13 +536,21 @@ fn update_catalog(
         });
     });
     if let Some(path) = path {
-        catalog.save(path)?;
+        keep_catalog(catalog, path)?;
     }
     let report = result?;
     events(Event::Log(format!(
         "{} maps found by id, {} by md5, {} played on an older version, {} not on the server",
         report.by_id, report.by_md5, report.outdated, report.not_found
     )));
+    Ok(())
+}
+
+fn keep_catalog(catalog: &mut MapCatalog, path: &Path) -> Result<()> {
+    if let Ok(saved) = MapCatalog::load(path) {
+        catalog.merge_saved(saved);
+    }
+    catalog.save(path)?;
     Ok(())
 }
 
@@ -579,7 +587,7 @@ pub fn refresh_statuses(
         }
     };
     if let Some(path) = catalog_file(maps) {
-        catalog.save(&path)?;
+        keep_catalog(catalog, &path)?;
     }
     events(Event::Log(format!(
         "asked again about {} maps whose status can change, {changed} changed",
@@ -646,7 +654,7 @@ pub fn fill_set_ids(
         return Ok(());
     }
     if let Some(path) = catalog_file(maps) {
-        catalog.save(&path)?;
+        keep_catalog(catalog, &path)?;
     }
     for row in &mut found.rows {
         if row.beatmapset_id.is_none() {
@@ -705,10 +713,14 @@ pub fn history(
     built
 }
 
+fn valid_loved(path: &Path) -> bool {
+    losu_pp::Map::from_path(path).is_ok_and(|map| !map.two_b() && !map.broken_timing())
+}
+
 pub fn potential_top(
     api: &mut dyn Api,
     player: &Player,
-    replays: &[ScannedReplay],
+    source: (&Path, &[ScannedReplay]),
     found: &[LostScore<'_>],
     catalog: &MapCatalog,
     timings: &mut Timings,
@@ -718,7 +730,7 @@ pub fn potential_top(
         events(Event::Log(NO_STATISTICS.to_owned()));
         return Ok(None);
     }
-    potential(api, player, replays, found, catalog, timings, events).map(Some)
+    potential(api, player, source, found, catalog, timings, events).map(Some)
 }
 
 pub fn saved(
@@ -756,20 +768,23 @@ pub fn saved(
         potential: top,
         before_cutoff: Some(found.before_cutoff),
         timeline: None,
+        restored_timeline: None,
         coverage: None,
         profile: crate::history::SavedProfile::of(player),
+        missing: None,
     }
 }
 
 pub fn potential(
     api: &mut dyn Api,
     player: &Player,
-    replays: &[ScannedReplay],
+    source: (&Path, &[ScannedReplay]),
     found: &[LostScore<'_>],
     catalog: &MapCatalog,
     timings: &mut Timings,
     events: &mut dyn FnMut(Event),
 ) -> Result<PotentialResult> {
+    let (root, replays) = source;
     let (current_pp, current_accuracy) = player
         .pp
         .zip(player.accuracy)
@@ -794,7 +809,14 @@ pub fn potential(
         potential::potential(&online, &lost_only, current_pp)
     });
     let extras = timings.time("unranked pp", || {
-        let plays = unranked_pp::extra_plays(replays, catalog);
+        let mut plays = unranked_pp::extra_plays(replays, catalog);
+        plays.retain(|play| {
+            play.extra != unranked_pp::Extra::Loved
+                || replays[play.replay]
+                    .beatmap
+                    .as_ref()
+                    .is_some_and(|map| valid_loved(&root.join(&map.path)))
+        });
         let kept = unranked_pp::kept_plays(&plays, replays, catalog, found);
         extra_rows(&plays, &kept, replays, catalog, unix_now())
     });
@@ -817,6 +839,19 @@ pub fn potential(
 mod tests {
     use osu_formats::{Mods, ReplayHeader};
     use osu_scans_core::ScannedReplay;
+
+    #[test]
+    fn loved_uses_the_same_odd_map_filter_as_stars() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("loved.osu");
+        let sample = include_str!("../tests/fixtures/sample.osu");
+        std::fs::write(&file, sample).unwrap();
+        assert!(super::valid_loved(&file));
+        std::fs::write(&file, sample.replace("333.333333333333", "0.1")).unwrap();
+        assert!(!super::valid_loved(&file));
+        std::fs::write(&file, sample.replace(",1333,", ",1000,")).unwrap();
+        assert!(!super::valid_loved(&file));
+    }
 
     fn played(version: i32, unix_time: i64) -> ScannedReplay {
         ScannedReplay {

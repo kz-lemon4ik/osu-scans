@@ -147,11 +147,14 @@ export component Roster inherits HorizontalLayout {
         size: root.size;
         icon: @image-url("../assets/i-chart.svg");
         title: "Milestones";
-        ready: State.has-results;
-        spark: State.has-results && State.history-ready ? State.tile-spark : "";
-        caption: !State.has-results ? "scan first" : (State.history-ready ? State.tile-spark-caption : State.history-busy ? "counting…" : State.tile-gone != "" ? State.tile-gone : "scan again");
+        ready: State.has-results || State.restored-history-available || (root.two-columns && State.feature == 3 && State.logged-in);
+        spark: State.history-ready ? State.tile-spark : "";
+        caption: State.private-history || (State.feature == 3 && State.restored-history-available && !State.history-ready) ? "restored" : !State.has-results && State.feature == 3 && State.logged-in ? "local scan" : !State.has-results ? "scan first" : (State.history-ready ? State.tile-spark-caption : State.history-busy ? "counting…" : State.tile-gone != "" ? State.tile-gone : "scan again");
         selected: root.two-columns && State.feature == 2;
         clicked => {
+            if (State.feature == 3 && State.restored-history-available) {
+                State.choose-history(true);
+            }
             if (root.two-columns) {
                 State.feature = 2;
             } else {
@@ -165,7 +168,7 @@ export component Roster inherits HorizontalLayout {
         title: "Unranked PP";
         ready: State.has-extras || (State.has-results && !State.extras-counted);
         value: State.has-extras ? State.tile-unranked : State.has-results && !State.extras-counted ? "New" : "";
-        caption: !State.has-results ? "scan first" : (State.has-extras ? "pp if they counted" : State.extras-counted ? "none played" : "scan again");
+        caption: !State.has-results ? "scan first" : (State.has-extras ? (root.size == 0 ? "pp" : "pp if they counted") : State.extras-counted ? "none played" : "scan again");
         selected: root.two-columns && State.feature == 1 && State.tab >= 2;
         clicked => {
             if (root.two-columns) {
@@ -198,9 +201,19 @@ export component Roster inherits HorizontalLayout {
     Tile {
         size: root.size;
         icon: @image-url("../assets/i-cloud-down.svg");
-        title: "Restore maps";
-        locked: true;
-        caption: "soon";
+        title: State.logged-in ? "Restore" : "Restore maps";
+        ready: State.logged-in || State.maps-ready || State.has-results;
+        value: State.logged-in && State.restored && !State.restore-maps-only && State.restore-score-count != "" ? State.restore-score-count : (State.logged-in || State.restore-saved) && !State.restored ? "" : State.maps-ready ? State.tile-maps : State.has-results ? "New" : "";
+        caption: State.maps-downloading ? "downloading" : State.restoring ? "in progress" : State.restore-saved && !State.restored ? "saved history" : State.logged-in && !State.restored ? "from osu!" : State.logged-in && !State.restore-maps-only && State.restore-score-count != "" ? (root.size == 0 ? (State.restore-score-count == "1" ? "score" : "scores") : State.restore-score-count == "1" ? "missing score" : "missing scores") : !State.has-results && !State.restored ? "scan first" : (!State.maps-ready ? "scan again" : (State.maps-count == 0 ? (State.logged-in && !State.restore-complete ? "incomplete" : "all in Songs") : State.maps-count == 1 ? "set missing" : "sets missing"));
+        selected: root.two-columns && State.feature == 3;
+        clicked => {
+            State.maps-opened();
+            if (root.two-columns) {
+                State.feature = 3;
+            } else {
+                State.see-maps();
+            }
+        }
     }
 }
 

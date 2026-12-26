@@ -904,6 +904,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1681,8 +1690,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 6.0.0",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2921,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "map-table"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "anyhow",
  "osu-scans-core",
@@ -3561,7 +3572,7 @@ dependencies = [
 
 [[package]]
 name = "osu-api"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3571,7 +3582,7 @@ dependencies = [
 
 [[package]]
 name = "osu-formats"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "lzma-rs",
  "rosu-mods",
@@ -3581,7 +3592,7 @@ dependencies = [
 
 [[package]]
 name = "osu-scans-app"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -3597,11 +3608,12 @@ dependencies = [
  "sha2",
  "tempfile",
  "ureq",
+ "zip",
 ]
 
 [[package]]
 name = "osu-scans-cli"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3619,7 +3631,7 @@ dependencies = [
 
 [[package]]
 name = "osu-scans-core"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "lzma-rs",
  "md-5",
@@ -3636,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "osu-scans-gui"
-version = "7.27.1"
+version = "7.27.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3655,6 +3667,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "winresource",
+ "zip",
 ]
 
 [[package]]
@@ -5226,6 +5239,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6517,6 +6536,20 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "zerotrie"
@@ -6554,6 +6587,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "zip"
+version = "9.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
+dependencies = [
+ "constant_time_eq",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.3",
+ "indexmap",
+ "libc",
+ "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
+ "zopfli",
+]
+
+[[package]]
 name = "zlib-rs"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6564,6 +6617,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]
 
 [[package]]
 name = "zune-core"

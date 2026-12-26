@@ -11,6 +11,7 @@ import { ResultsPanel } from "results.slint";
 import { Roster } from "hub.slint";
 import { PicturesPanel } from "pictures.slint";
 import { HistoryPanel } from "history.slint";
+import { MapsPanel } from "maps.slint";
 import { AboutSheet } from "about.slint";
 import { TermsSheet } from "terms.slint";
 import { ScoreSheet } from "score.slint";
@@ -33,6 +34,10 @@ export component MainWindow inherits Window {
     }
     function measure() {
         root.tile-size = root.height - (State.connected ? 0px : 100px) >= 700px ? 2 : root.height - (State.connected ? 0px : 100px) >= 640px ? 1 : 0;
+    }
+    property <bool> showing-map-list: State.feature == 3 && (!State.logged-in || !State.restore-scores-open);
+    changed showing-map-list => {
+        if (!self.showing-map-list) { State.visible-maps(0, 0); }
     }
     changed signed-in => {
         root.measure();
@@ -65,11 +70,11 @@ export component MainWindow inherits Window {
     default-font-family: "Fredoka";
     default-font-size: T.text-body;
 
-    property <int> layers: (State.picture-menu-index >= 0 ? 1 : 0) + (State.scans-open ? 1 : 0) + (State.keys-open ? 1 : 0) + (State.confirm-open ? 1 : 0) + (State.delete-confirm-open ? 1 : 0) + (State.terms-open ? 1 : 0) + (State.about-open ? 1 : 0) + (State.show-results && !root.two-columns ? 1 : 0) + (State.feature >= 2 && !root.two-columns ? 1 : 0) + (State.log-open ? 1 : 0) + (State.score-open ? 1 : 0);
+    property <int> layers: (State.restore-help ? 1 : 0) + (State.maps-confirm || State.import-confirm ? 1 : 0) + (State.picture-menu-index >= 0 ? 1 : 0) + (State.scans-open ? 1 : 0) + (State.keys-open ? 1 : 0) + (State.confirm-open ? 1 : 0) + (State.delete-confirm-open ? 1 : 0) + (State.terms-open ? 1 : 0) + (State.about-open ? 1 : 0) + (State.show-results && !root.two-columns ? 1 : 0) + (State.feature >= 2 && !root.two-columns ? 1 : 0) + (State.log-open ? 1 : 0) + (State.score-open ? 1 : 0);
     changed layers => {
         keys.focus();
     }
-    property <bool> sheet-open: State.keys-open || State.confirm-open || State.delete-confirm-open || State.terms-open || State.about-open || State.log-open || State.score-open;
+    property <bool> sheet-open: State.restore-help || State.import-confirm || State.maps-confirm || State.keys-open || State.confirm-open || State.delete-confirm-open || State.terms-open || State.about-open || State.log-open || State.score-open;
     changed sheet-open => {
         Focus.sheet = self.sheet-open;
     }
@@ -79,7 +84,7 @@ export component MainWindow inherits Window {
             keys.focus();
         }
     }
-    property <bool> searching: State.search-open;
+    property <bool> searching: State.search-open || State.restore-search;
     changed searching => {
         if (!self.searching) {
             keys.focus();
@@ -91,12 +96,22 @@ export component MainWindow inherits Window {
             self.focus();
         }
         key-pressed(event) => {
-            if (event.modifiers.control && (event.text == "f" || event.text == "F") && State.has-results && (State.show-results || (root.two-columns && State.feature == 1))) {
+            if (!root.sheet-open && event.modifiers.control && (event.text == "f" || event.text == "F") && State.logged-in && State.feature == 3) {
+                State.restore-search = true;
+                return accept;
+            }
+            if (!root.sheet-open && event.modifiers.control && (event.text == "f" || event.text == "F") && State.has-results && (State.show-results || (root.two-columns && State.feature == 1))) {
                 State.search-open = true;
                 return accept;
             }
             if (event.text == Key.Escape) {
-                if (State.score-open) {
+                if (State.restore-help) {
+                    State.restore-help = false;
+                } else if (State.import-confirm) {
+                    State.import-confirm = false;
+                } else if (State.maps-confirm) {
+                    State.maps-confirm = false;
+                } else if (State.score-open) {
                     State.score-open = false;
                 } else if (State.log-open) {
                     State.log-open = false;
@@ -120,6 +135,10 @@ export component MainWindow inherits Window {
                     State.search-text = "";
                     State.search-open = false;
                     State.search-changed("");
+                } else if (State.feature == 3 && State.restore-search) {
+                    State.close-restore-search();
+                } else if (State.feature == 3 && State.logged-in && root.two-columns) {
+                    State.feature = 2;
                 } else if ((State.show-results || State.feature >= 2) && !root.two-columns) {
                     State.back();
                 } else {
@@ -128,7 +147,13 @@ export component MainWindow inherits Window {
                 return accept;
             }
             if (event.text == Key.Return) {
-                if (State.terms-open && !State.confirm-open) {
+                if (State.restore-help) {
+                    State.restore-help = false;
+                } else if (State.import-confirm) {
+                    return accept;
+                } else if (State.maps-confirm) {
+                    State.approve-download();
+                } else if (State.terms-open && !State.confirm-open) {
                     if (State.terms-ticked) {
                         State.agree-terms();
                     }
@@ -220,8 +245,9 @@ export component MainWindow inherits Window {
                     options: ["osu!stable", "osu!lazer", "Both"];
                     current: State.client - 1;
                     group: "osu! client";
+                    enabled: !State.busy && !State.maps-busy;
                     picked(index) => {
-                        if (!State.busy) {
+                        if (!State.busy && !State.maps-busy) {
                             State.choose-client(index + 1);
                         }
                     }
@@ -243,7 +269,7 @@ export component MainWindow inherits Window {
                     two-columns: root.two-columns;
                 }
                 Rectangle { height: root.compact ? 16px : 22px; }
-                StartScan { }
+                StartScan { wide: root.two-columns; }
                 Rectangle { height: root.compact ? 4px : 7px; }
                 ProgressBar { }
                 Rectangle { height: root.compact ? 4px : 7px; }
@@ -256,8 +282,18 @@ export component MainWindow inherits Window {
                         alignment: start;
                         spacing: 2px;
                         StatusLine { }
-                        if State.status-failed: HorizontalLayout {
+                        if State.status-failed && !State.maps-busy && State.feature != 3: HorizontalLayout {
                             alignment: center;
+                            spacing: 16px;
+                            if State.report-available && State.logged-in && !State.report-sending: Link {
+                                text: "Send report";
+                                clicked => { State.report-scan(); }
+                            }
+                            if State.report-sending: Text {
+                                text: "Sending…";
+                                color: T.k2;
+                                font-size: T.text-body;
+                            }
                             Link {
                                 text: "Details";
                                 clicked => {
@@ -298,6 +334,9 @@ export component MainWindow inherits Window {
             if root.two-columns && State.feature == 4: PicturesPanel {
                 horizontal-stretch: 1;
             }
+            if root.two-columns && State.feature == 3: MapsPanel {
+                horizontal-stretch: 1;
+            }
         }
 
         if root.overlay-t > 0 && !root.two-columns: Rectangle {
@@ -322,6 +361,13 @@ export component MainWindow inherits Window {
             show-back: true;
         }
         if State.feature == 4 && !root.two-columns: PicturesPanel {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            show-back: true;
+        }
+        if State.feature == 3 && !root.two-columns: MapsPanel {
             x: 0px;
             y: 0px;
             width: root.width;
@@ -413,6 +459,44 @@ export component MainWindow inherits Window {
             ok => {
                 State.confirm-logout();
             }
+        }
+        if State.restore-help: ConfirmSheet {
+            width: root.width;
+            height: root.height;
+            message: "Restore";
+            detail: "Restore finds maps you played and scores that osu! still has. If you choose Maps only, the app skips the score search.\n\nThe app can show pp reported by osu! even when a map is missing. It needs the matching map file to recalculate pp for past milestones.\n\nYou can pause the search and resume it later. You choose which maps to download. Imported scores have no playable replay.\n\n" + (State.offline-preview ? "This preview uses saved data. It cannot publish a scan or change your game." : "After a successful search, osu!Scans scans your local replays and publishes the results. Restored milestones appear separately and do not affect rankings.");
+            single: true;
+            danger: false;
+            ok-text: "Got it";
+            cancel => { State.restore-help = false; }
+            ok => { State.restore-help = false; }
+        }
+        if State.import-confirm: ConfirmSheet {
+            width: root.width;
+            height: root.height;
+            message: !State.can-import ? "Import scores" : "Import " + State.import-count + (State.import-count == 1 ? " score" : " scores") + (State.client == 2 ? " into lazer?" : " into stable?");
+            detail: State.client == 3 ? "Choose osu!stable or osu!lazer on the home screen and recheck the folder to import scores."
+                : State.import-count == 0 ? "No compatible scores yet. Install the matching maps and recheck the folder. Only classic scores with an online ID can be imported."
+                : "All compatible classic scores for installed maps are included, even when filtered.\n\n" + (State.client == 2 ? "Choose the osu!lazer application. It recalculates points. No cursor movements are available. Watch replay will show all misses." : "Close osu!stable first. Existing scores.db will be backed up next to the original. Local Ranking will show the scores without playable replays.") + (State.offline-preview ? "\n\nImport disabled in offline preview." : "");
+            destination: State.can-import && State.client == 1 ? State.osu-dir : "";
+            single: !State.can-import;
+            danger: false;
+            ok-text: !State.can-import ? "Got it" : State.client == 2 ? "Choose lazer" : "Import";
+            allow-ok: !State.can-import || !State.offline-preview;
+            cancel => { State.import-confirm = false; }
+            ok => { if (!State.can-import) { State.import-confirm = false; } else { State.approve-import(); } }
+        }
+        if State.maps-confirm: ConfirmSheet {
+            width: root.width;
+            height: root.height;
+            message: State.maps-button + "?";
+            destination: State.download-detail;
+            detail: State.offline-preview ? "Downloads are disabled in this offline preview." : State.maps-picked > 50 ? "This may take a long time and use a lot of disk space." : "";
+            ok-text: "Download";
+            danger: false;
+            allow-ok: !State.offline-preview;
+            cancel => { State.maps-confirm = false; }
+            ok => { State.approve-download(); }
         }
         if State.delete-confirm-open: ConfirmSheet {
             width: root.width;

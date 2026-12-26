@@ -112,6 +112,7 @@ export component IconButton inherits Rectangle {
 
 export component GhostIconButton inherits Rectangle {
     in property <image> icon;
+    in property <bool> quiet;
     in property <string> tip;
     in property <bool> enabled: true;
     in property <bool> sheet;
@@ -119,7 +120,7 @@ export component GhostIconButton inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: 8px;
-    background: root.enabled && ta.pressed ? #00000033 : root.enabled && ta.has-hover ? #ffffff14 : #ffffff00;
+    background: root.quiet ? transparent : root.enabled && ta.pressed ? #00000033 : root.enabled && ta.has-hover ? #ffffff14 : #ffffff00;
     opacity: root.enabled ? 1 : 0.45;
     animate background { duration: 120ms; }
     KeyFocus {
@@ -132,7 +133,7 @@ export component GhostIconButton inherits Rectangle {
     ta := TipArea {
         accessible-role: button;
         accessible-label: root.tip;
-        tip: root.tip;
+        tip: root.quiet ? "" : root.tip;
         anchor: root.absolute-position;
         anchor-height: root.height;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
@@ -149,20 +150,22 @@ export component GhostIconButton inherits Rectangle {
         width: 16px;
         height: 16px;
         image-fit: contain;
-        colorize: root.enabled && ta.has-hover ? #ffffff : T.link;
+        colorize: !root.quiet && root.enabled && ta.has-hover ? #ffffff : T.link;
     }
 }
 
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
+    in property <length> text-size: T.text-heading;
     in property <string> tip;
+    in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> sheet;
     callback clicked;
     height: 52px;
     border-radius: 10px;
     opacity: root.enabled ? 1 : 0.45;
-    background: @linear-gradient(180deg, T.p1 0%, T.p2 100%);
+    background: T.primary;
     Rectangle {
         x: 10px;
         y: 2px;
@@ -183,12 +186,27 @@ export component PrimaryButton inherits Rectangle {
         background: root.enabled && ta.pressed ? #0000003d : root.enabled && ta.has-hover ? #ffffff1a : #ffffff00;
         animate background { duration: 120ms; }
     }
-    Text {
-        accessible-role: none;
-        text: root.text;
-        color: #ffffff;
-        font-size: T.text-heading;
-        font-weight: 600;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 9px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 17px;
+                height: 17px;
+                source: root.icon;
+                colorize: #ffffff;
+                image-fit: contain;
+            }
+        }
+        Text {
+            accessible-role: none;
+            text: root.text;
+            color: #ffffff;
+            font-size: root.text-size;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
     }
     KeyFocus {
         active: root.enabled;
@@ -274,6 +292,7 @@ export component SecondaryButton inherits Rectangle {
 
 export component TickBox inherits Rectangle {
     in property <bool> checked;
+    in property <bool> partial;
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> sheet;
@@ -282,11 +301,16 @@ export component TickBox inherits Rectangle {
     width: 20px;
     height: 20px;
     border-radius: 5px;
-    background: root.checked ? T.acc : root.enabled && (ta.has-hover || root.pointed) ? T.btn : T.field;
+    background: (root.checked || root.partial) ? T.acc : root.enabled && (ta.has-hover || root.pointed) ? T.btn : T.field;
     opacity: root.enabled ? 1 : 0.45;
     border-width: 2px;
-    border-color: root.checked ? T.acc : T.togb;
+    border-color: (root.checked || root.partial) ? T.acc : T.togb;
     animate background, border-color { duration: 150ms; }
+    if root.partial: Rectangle {
+        width: 10px;
+        height: 2px;
+        background: T.ink;
+    }
     if root.checked: Image {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -327,6 +351,7 @@ export component Segments inherits HorizontalLayout {
     in property <[string]> options;
     in property <int> current;
     in property <string> group;
+    in property <bool> enabled: true;
     callback picked(int);
     spacing: 0px;
     alignment: start;
@@ -344,6 +369,7 @@ export component Segments inherits HorizontalLayout {
                 animate border-color, background { duration: 180ms; easing: ease-out; }
                 min-width: label.preferred-width + 24px;
                 height: 32px;
+                opacity: root.enabled ? 1 : 0.6;
                 label := Text {
                     accessible-role: none;
                     text: option;
@@ -354,11 +380,13 @@ export component Segments inherits HorizontalLayout {
                     vertical-alignment: center;
                 }
                 KeyFocus {
+                    active: root.enabled;
                     press => {
                         root.picked(index);
                     }
                 }
                 seg := TouchArea {
+                    enabled: root.enabled;
                     accessible-role: button;
                     accessible-label: root.group + ": " + option;
                     accessible-checkable: true;
@@ -366,7 +394,7 @@ export component Segments inherits HorizontalLayout {
                     accessible-action-default => {
                         root.picked(index);
                     }
-                    mouse-cursor: pointer;
+                    mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
                     clicked => {
                         root.picked(index);
                     }
@@ -576,6 +604,8 @@ export component ScoresBox inherits Rectangle {
 
 export component Link inherits Rectangle {
     in property <string> text;
+    in property <bool> enabled: true;
+    opacity: root.enabled ? 1 : 0.6;
     in property <bool> sheet;
     callback clicked;
     width: label.preferred-width;
@@ -594,21 +624,24 @@ export component Link inherits Rectangle {
         background: label.color;
     }
     KeyFocus {
+        active: root.enabled;
         sheet: root.sheet;
         radius: 3px;
         press => {
-            root.clicked();
+            if (root.enabled) { root.clicked(); }
         }
     }
     ta := TouchArea {
+        enabled: root.enabled;
+        accessible-enabled: root.enabled;
         accessible-role: button;
         accessible-label: root.text;
         accessible-action-default => {
-            root.clicked();
+            if (root.enabled) { root.clicked(); }
         }
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            root.clicked();
+            if (root.enabled) { root.clicked(); }
         }
     }
 }
@@ -617,12 +650,16 @@ export component LabeledTick inherits Rectangle {
     in property <string> label;
     in property <string> tip;
     in property <bool> checked;
+    in property <bool> partial;
+    in property <bool> enabled: true;
     callback toggled(bool);
     height: 38px;
     words := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            root.toggled(!root.checked);
+            if (root.enabled) {
+                root.toggled(!root.checked);
+            }
         }
     }
     body := HorizontalLayout {
@@ -631,6 +668,8 @@ export component LabeledTick inherits Rectangle {
             alignment: center;
             TickBox {
                 checked: root.checked;
+                partial: root.partial;
+                enabled: root.enabled;
                 label: root.label;
                 pointed: words.has-hover;
                 toggled(on) => {

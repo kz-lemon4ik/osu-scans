@@ -9,6 +9,7 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use osu_api::Submission;
 use osu_scans_core::files::write_atomic;
+use osu_scans_core::missing::MissingMaps;
 use serde::{Deserialize, Serialize};
 
 use crate::timeline::{Coverage, MonthPlays, SavedTimeline};
@@ -40,9 +41,13 @@ pub struct SavedScan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<SavedTimeline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_timeline: Option<SavedTimeline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Coverage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<SavedProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<MissingMaps>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,9 +441,11 @@ mod tests {
             lost_ranked: 9,
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             potential: None,
+            missing: None,
         }
     }
 

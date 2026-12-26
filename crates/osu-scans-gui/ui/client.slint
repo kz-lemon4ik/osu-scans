@@ -29,10 +29,10 @@ export component FolderRow inherits HoverBox {
     border-radius: 8px;
     background: T.field;
     label: "Choose the " + root.client + " folder";
-    cursor: State.busy ? MouseCursor.default : MouseCursor.pointer;
-    enabled: !State.busy;
+    cursor: State.busy || State.maps-busy ? MouseCursor.default : MouseCursor.pointer;
+    enabled: !State.busy && !State.maps-busy;
     clicked => {
-        if (!State.busy) {
+        if (!State.busy && !State.maps-busy) {
             State.pick-folder-of(root.kind);
         }
     }
@@ -62,7 +62,7 @@ export component FolderRow inherits HoverBox {
             GhostIconButton {
                 icon: @image-url("../assets/i-folder.svg");
                 tip: "Choose the " + root.client + " folder";
-                enabled: !State.busy;
+                enabled: !State.busy && !State.maps-busy;
                 clicked => {
                     State.pick-folder-of(root.kind);
                 }

@@ -2,12 +2,49 @@ import { T } from "theme.slint";
 import { State } from "state.slint";
 import { PrimaryButton, SecondaryButton } from "widgets.slint";
 
+export component RestoreAction inherits PrimaryButton {
+    property <bool> transfer: State.maps-downloading;
+    property <bool> checking: State.restore-reviewing;
+    property <bool> pausing: State.restore-status == "Pausing…";
+    text: root.transfer ? (State.maps-stopping ? "Stopping…" : "Stop downloads")
+        : State.maps-finding ? "Stop map search"
+        : State.restore-opening ? "Opening results…"
+        : root.checking ? "Checking folder…"
+        : State.restoring ? (root.pausing ? "Pausing…" : "Pause restore")
+        : State.restore-retry ? "Retry"
+        : State.restore-paused || State.restore-unreviewed ? "Resume restore" : "Start restore";
+    enabled: !State.busy && !State.restore-opening && (!State.maps-busy || root.transfer || State.maps-finding || State.restoring) && !root.checking && !root.pausing && !State.maps-stopping;
+    tip: root.transfer ? "Active downloads can finish" : State.restoring ? "Pause and keep your progress"
+        : State.restore-local-retry ? "The app will check your local files again." : State.restore-maps-only ? "The app will look for missing maps and skip score lookups." : "The app will look for missing maps and scores. Large histories can take hours.";
+    clicked => {
+        if (State.maps-downloading) { State.stop-downloads(); }
+        else if (State.maps-finding) { State.stop-finding(); }
+        else { State.restore(State.restore-local-retry); }
+    }
+}
+
 export component StartScan inherits Rectangle {
+    in property <bool> wide;
     height: 52px;
-    if !State.busy: PrimaryButton {
+    if root.wide && !State.busy && State.feature == 3 && State.logged-in: RestoreAction {
+        width: parent.width;
+        height: parent.height;
+    }
+    if !State.busy && State.feature != 3 && (State.maps-downloading || State.restoring): SecondaryButton {
+        width: parent.width;
+        height: parent.height;
+        text: State.maps-downloading ? (State.maps-stopping ? "Stopping…" : "Stop downloads") : "View Restore";
+        enabled: !State.maps-stopping;
+        clicked => {
+            if (State.maps-downloading) { State.stop-downloads(); }
+            else { State.see-maps(); }
+        }
+    }
+    if !State.busy && !(State.feature == 3 && State.logged-in) && (State.feature == 3 || (!State.restoring && !State.maps-downloading)): PrimaryButton {
         width: parent.width;
         height: parent.height;
         text: "Start scan";
+        enabled: !State.maps-busy;
         clicked => {
             State.start-scan();
         }
@@ -27,32 +64,32 @@ export component ProgressBar inherits Rectangle {
     height: 8px;
     border-radius: 4px;
     background: T.track;
-    opacity: State.busy ? 1 : 0;
+    opacity: State.busy || (State.feature != 3 && State.maps-downloading) ? 1 : 0;
     animate opacity { duration: 200ms; easing: ease-out; }
     clip: true;
-    if !State.progress-waiting: Rectangle {
+    Rectangle {
         x: 0;
         y: 0;
-        width: parent.width * State.progress;
+        width: parent.width * (State.maps-downloading ? State.maps-download-progress : State.progress);
         height: parent.height;
         border-radius: 4px;
         background: @linear-gradient(110deg, T.acc 0%, T.acc2 100%);
         animate width { duration: 500ms; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
     }
     if State.progress-waiting: Rectangle {
-        property <float> phase: Math.mod(animation-tick() / 1400ms, 1);
-        x: (parent.width * 1.3) * self.phase - parent.width * 0.3;
-        y: 0;
-        width: parent.width * 0.3;
-        height: parent.height;
+        property <float> phase: Math.mod(animation-tick() / 1600ms, 1);
+        x: parent.width * State.progress;
+        width: parent.width - self.x;
         border-radius: 4px;
-        background: @linear-gradient(90deg, T.acc.with-alpha(0) 0%, T.acc 50%, T.acc.with-alpha(0) 100%);
+        background: T.acc;
+        opacity: 0.12 + 0.25 * Math.abs(2 * self.phase - 1);
     }
 }
 
 export component StatusLine inherits Rectangle {
     property <bool> idle: State.status == "" && !State.busy && State.connected && (State.osu-dir != "" || State.lazer-dir != "") && !State.has-results;
-    property <bool> marked: State.status != "" && (State.status-failed || State.status-done);
+    property <bool> restore: !State.busy && (State.maps-downloading || State.restoring || (State.logged-in && State.feature == 3));
+    property <bool> marked: !root.restore && State.status != "" && (State.status-failed || State.status-done);
     property <length> mark-room: root.marked ? 21px : 0px;
     property <length> text-width: min(probe.preferred-width, max(0px, root.width - root.mark-room));
     property <length> left: (root.width - root.text-width - root.mark-room) / 2;
@@ -78,8 +115,8 @@ export component StatusLine inherits Rectangle {
         y: 0px;
         width: root.text-width;
         height: root.height;
-        text: root.idle ? "Ready to scan" : State.status;
-        color: State.status-failed ? T.down : root.idle ? T.k : T.ftext;
+        text: root.restore ? (State.maps-downloading ? State.maps-summary : State.restoring ? (State.restore-reviewing ? "Checking local files" : "Progress is saved automatically") : State.status-failed ? State.status : State.offline-preview ? "Offline preview" : State.restore-complete || State.restore-estimate != "" ? "You can import scores or download maps." : "After the search, osu!Scans will run and publish a scan.") : root.idle ? (State.logged-in && !State.restored ? "Lost replays? Open Restore below" : "Ready to scan") : State.status;
+        color: root.restore ? T.k2 : State.status-failed ? T.down : root.idle ? T.k : T.ftext;
         font-size: T.text-body;
         horizontal-alignment: root.marked ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
         wrap: word-wrap;

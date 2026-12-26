@@ -466,10 +466,12 @@ mod tests {
             lost_ranked: lost.iter().filter(|row| row.status.gives_pp()).count(),
             before_cutoff: None,
             timeline: None,
+            restored_timeline: None,
             coverage: None,
             profile: None,
             lost,
             potential,
+            missing: None,
         }
     }
 

@@ -1,7 +1,7 @@
 import { T } from "theme.slint";
 import { CountItem, State } from "state.slint";
 import { BackButton, ScanSelector, ScansMenu } from "results.slint";
-import { EmptyState, HintArea, IconButton, KeyFocus, LabeledTick, Segments } from "widgets.slint";
+import { EmptyState, HintArea, IconButton, KeyFocus, LabeledTick, SecondaryButton, Segments } from "widgets.slint";
 import { CornerMarks } from "marks.slint";
 import { MilestoneFrame, MilestonesChart, MilestonesLegend, ShareMilestoneLane, ShareMilestonePlay } from "share.slint";
 
@@ -72,7 +72,7 @@ component HistoryChart inherits Rectangle {
             }
             if root.firsts-key == 1 && root.keys >= 2: ChartKey {
                 kind: 2;
-                text: State.history-first;
+                text: State.private-history ? "earliest known" : State.history-first;
             }
             if State.chart-again.length > 0 && root.keys >= 2 + root.firsts-key: ChartKey {
                 kind: 3;
@@ -988,6 +988,19 @@ component ProfileFacts inherits VerticalLayout {
         font-size: T.text-body;
         wrap: word-wrap;
     }
+    if State.logged-in: HorizontalLayout {
+        padding-top: 8px;
+        alignment: start;
+        SecondaryButton {
+            width: 184px;
+            height: 40px;
+            text-size: T.text-body;
+            icon: @image-url("../assets/i-cloud-down.svg");
+            text: State.restore-action;
+            enabled: !State.busy && !State.maps-busy;
+            clicked => { State.open-restore(); }
+        }
+    }
     Rectangle { height: 22px; }
     Headline {
         title: "From the osu! profile";
@@ -1084,6 +1097,8 @@ export component HistoryPanel inherits Rectangle {
     in property <bool> show-back: false;
     property <float> shown;
     property <bool> narrow;
+    property <string> first-label: State.private-history ? "earliest known" : State.history-first;
+    property <string> note: State.private-history ? "Restored · Missing plays can shift milestone dates." : State.history-note;
     background: T.bg;
     opacity: self.shown;
     animate shown {
@@ -1104,37 +1119,54 @@ export component HistoryPanel inherits Rectangle {
         padding-right: 26px;
         padding-top: 24px;
         spacing: 0px;
-        HorizontalLayout {
+        if root.show-back || State.has-results: HorizontalLayout {
             spacing: 6px;
             if root.show-back: BackButton {
                 clicked => {
                     State.back();
                 }
             }
-            if State.has-results: ScanSelector { }
+            if State.has-results && !State.private-history: ScanSelector { }
             Rectangle { horizontal-stretch: 1; }
+            if State.restored-history-available && State.has-results: Segments {
+                options: ["Scan", "Restored"];
+                current: State.private-history ? 1 : 0;
+                group: "Milestone source";
+                picked(index) => { State.choose-history(index == 1); }
+            }
         }
-        Rectangle { height: 22px; }
-        if !State.history-ready && State.history-busy: EmptyState {
+        if root.show-back || State.has-results: Rectangle { height: 22px; }
+        if State.private-history && !State.history-ready: EmptyState {
+            vertical-stretch: 1;
+            title: "No pp history yet";
+            text: "The app needs the matching maps to recalculate your history. After you install them, use Recheck folder in Restore.";
+            action: "Back to Restore";
+            action-enabled: true;
+            act => { State.feature = 3; }
+        }
+        if !State.private-history && !State.history-ready && State.history-busy: EmptyState {
             vertical-stretch: 1;
             title: "Counting your milestones…";
         }
-        if !State.history-ready && !State.history-busy && !State.has-results: EmptyState {
+        if !State.private-history && !State.history-ready && !State.history-busy && !State.has-results: EmptyState {
             vertical-stretch: 1;
-            title: "No scan yet";
-            text: "A scan builds your milestones from your replays and osu! profile.";
-            action: "Scan now";
-            action-enabled: !State.busy;
+            title: State.logged-in ? "Lost your replays?" : "No scan yet";
+            text: State.logged-in ? "Restore checks your osu! profile. You can start with an empty folder." : "A scan builds your milestones from your replays and osu! profile.";
+            action: State.logged-in ? State.restore-action : "Scan now";
+            action-enabled: !State.busy && !State.maps-busy;
             act => {
-                State.start-scan();
+                if (State.logged-in) { State.open-restore(); } else { State.start-scan(); }
             }
         }
-        if !State.history-ready && !State.history-busy && State.has-results && State.history-gone != "" && !State.profile-ready: EmptyState {
+        if !State.private-history && !State.history-ready && !State.history-busy && State.has-results && State.history-gone != "" && !State.profile-ready: EmptyState {
             vertical-stretch: 1;
             title: State.history-gone;
             text: "Milestones come from the replays osu! keeps on this computer.";
+            action: State.logged-in ? State.restore-action : "";
+            action-enabled: !State.busy && !State.maps-busy;
+            act => { State.open-restore(); }
         }
-        if !State.history-ready && !State.history-busy && State.has-results && State.history-gone != "" && State.profile-ready: profile-flick := Flickable {
+        if !State.private-history && !State.history-ready && !State.history-busy && State.has-results && State.history-gone != "" && State.profile-ready: profile-flick := Flickable {
             vertical-stretch: 1;
             min-height: 0px;
             max-height: 100000px;
@@ -1146,7 +1178,7 @@ export component HistoryPanel inherits Rectangle {
                 narrow: root.narrow;
             }
         }
-        if !State.history-ready && !State.history-busy && State.has-results && State.history-gone == "": EmptyState {
+        if !State.private-history && !State.history-ready && !State.history-busy && State.has-results && State.history-gone == "": EmptyState {
             vertical-stretch: 1;
             title: "No milestones in this scan";
             text: "A new scan builds them from your osu!stable and osu!lazer replays and profile.";
@@ -1185,9 +1217,9 @@ export component HistoryPanel inherits Rectangle {
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
-                if State.history-note != "": Rectangle { height: 8px; }
-                if State.history-note != "": Text {
-                    text: State.history-note;
+                if root.note != "": Rectangle { height: 8px; }
+                if root.note != "": Text {
+                    text: root.note;
                     color: T.warn;
                     font-size: T.text-body;
                 }
@@ -1203,7 +1235,7 @@ export component HistoryPanel inherits Rectangle {
                             spacing: 0px;
                             Rectangle { height: 18px; }
                             MilestonesLegend {
-                                first: State.history-first;
+                                first: root.first-label;
                                 text-size: T.text-meta;
                                 stacked: root.narrow;
                                 inset: root.narrow ? 0px : 84px;
@@ -1243,7 +1275,7 @@ export component HistoryPanel inherits Rectangle {
                                 alignment: start;
                                 AccountKey {
                                     ring: false;
-                                    label: State.history-first;
+                                    label: root.first-label;
                                 }
                                 AccountKey {
                                     ring: true;
@@ -1320,7 +1352,7 @@ export component HistoryPanel inherits Rectangle {
                             StarChoices { }
                             Rectangle { height: 18px; }
                             MilestonesLegend {
-                                first: State.history-first;
+                                first: root.first-label;
                                 again: false;
                                 formula-of: "stars";
                                 text-size: T.text-meta;

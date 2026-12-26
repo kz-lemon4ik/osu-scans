@@ -150,6 +150,19 @@ export struct BarItem {
     divider: string,
 }
 
+export struct MapItem {
+    song: string,
+    artist: string,
+    set-id: int,
+    title: string,
+    plays: string,
+    state: string,
+    tone: int,
+    cover: image,
+    has-cover: bool,
+    picked: bool,
+}
+
 export global State {
     in-out property <int> feature: 1;
     in-out property <bool> history-ready;
@@ -226,6 +239,125 @@ export global State {
     callback toggle-top-source(int);
     callback see-history();
     callback see-pictures();
+    in-out property <bool> maps-ready;
+    in-out property <int> maps-count;
+    in-out property <int> maps-picked;
+    in-out property <string> tile-maps;
+    in-out property <string> maps-empty-title;
+    in-out property <int> maps-left;
+    in-out property <bool> maps-found;
+    in-out property <string> maps-find-button;
+    in-out property <string> maps-find-summary;
+    in-out property <float> maps-find-progress;
+    in-out property <string> maps-unknown;
+    in-out property <string> maps-button;
+    in-out property <bool> maps-busy;
+    in-out property <bool> maps-downloading;
+    in-out property <bool> maps-stopping;
+    callback stop-downloads();
+    in-out property <bool> maps-finding;
+    in-out property <bool> maps-restart;
+    in-out property <string> maps-lookup;
+    in-out property <string> maps-summary;
+    in-out property <[MapItem]> maps;
+    in-out property <bool> restoring;
+    in-out property <bool> restored;
+    in-out property <bool> restore-complete;
+    in-out property <bool> restore-maps-pending;
+    in-out property <string> restore-score-count;
+    in-out property <bool> restore-saved;
+    in-out property <string> restore-status;
+    in-out property <string> restore-estimate;
+    in-out property <string> restore-maps-time;
+    in-out property <string> restore-scores-time;
+    in-out property <bool> restore-reviewing;
+    in-out property <int> restore-wait;
+    in-out property <float> restore-progress;
+    in-out property <bool> restored-history-available;
+    in-out property <bool> private-history;
+    in-out property <bool> restore-scores-open;
+    in-out property <[ScoreRow]> restored-plays;
+    in-out property <bool> restore-retry;
+    in-out property <bool> restore-search;
+    in-out property <string> restore-query;
+    in-out property <string> restore-map-query;
+    in-out property <int> restore-sort: 3;
+    in-out property <bool> restore-desc: true;
+    in-out property <length> restore-mods-width: 62px;
+    in-out property <bool> sets-desc: true;
+    in-out property <int> visible-picked;
+    in-out property <string> restore-checked;
+    in-out property <bool> restore-local-retry;
+    in-out property <bool> restore-help;
+    out property <bool> restore-paused: State.restored && !State.restore-complete && State.restore-estimate == "" && !State.restore-retry;
+    in-out property <bool> restore-read;
+    in-out property <string> restore-snapshot;
+    out property <bool> restore-opening: State.restore-saved && !State.restored && !State.restore-read && !State.restoring && !State.restore-retry;
+    out property <bool> restore-unreviewed: State.restore-saved && !State.restored && State.restore-read && !State.restoring && !State.restore-retry;
+    callback read-saved-results();
+    callback sort-restore(int);
+    callback sort-sets();
+    in-out property <int> restore-target;
+    in-out property <int> restore-highlight;
+    in-out property <length> restore-map-y;
+    in-out property <length> restore-score-y;
+    in-out property <int> restore-scroll;
+    in-out property <[MapItem]> filtered-sets;
+    in-out property <string> download-detail;
+    out property <bool> filtering-sets: State.restore-map-query != "";
+    out property <[MapItem]> visible-sets: State.filtering-sets ? State.filtered-sets : State.maps;
+    callback filter-restore();
+    callback show-score-set();
+    callback review-download();
+    public function close-restore-search() {
+        State.restore-search = false;
+        if (State.restore-scores-open) { State.restore-query = ""; }
+        else { State.restore-map-query = ""; }
+        State.filter-restore();
+    }
+    public function restore-tab(scores: bool) {
+        State.restore-scores-open = scores;
+        State.restore-search = scores ? State.restore-query != "" : State.restore-map-query != "";
+    }
+    in-out property <bool> restore-maps-only;
+    in-out property <bool> maps-confirm;
+    out property <bool> can-install-maps: State.client == 2 ? State.lazer-dir != "" : State.osu-dir != "";
+    in-out property <bool> import-confirm;
+    in-out property <int> import-count;
+    callback import-scores();
+    out property <bool> can-import: State.import-count > 0 && (State.client == 1 || State.client == 2);
+    public function approve-import() {
+        if (State.import-confirm && State.can-import && !State.offline-preview) {
+            State.import-confirm = false;
+            State.import-scores();
+        }
+    }
+    in-out property <float> maps-download-progress;
+    callback open-restored(int);
+    callback copy-restored(int);
+    public function request-download() {
+        if (State.maps-picked > 0 && !State.busy && !State.maps-busy && State.can-install-maps) {
+            State.review-download();
+            State.maps-confirm = true;
+        }
+    }
+    public function approve-download() {
+        if (State.maps-confirm && !State.offline-preview) {
+            State.maps-confirm = false;
+            State.download-maps();
+        }
+    }
+    callback choose-history(bool);
+    callback visible-maps(int, int);
+    callback restore(bool);
+    callback see-maps();
+    callback download-maps();
+    callback maps-opened();
+    callback find-sets();
+    callback stop-finding();
+    callback open-set(int);
+    callback pick-map(int, bool);
+    callback pick-all-maps(bool);
     callback chart-hover(float);
     callback chart-resized(float);
     callback history-view-picked(int);
@@ -246,6 +378,13 @@ export global State {
     in-out property <bool> connected;
     in-out property <bool> own-keys;
     in-out property <bool> logged-in;
+    in-out property <bool> offline-preview;
+    out property <string> restore-action: State.restore-saved && !State.restored ? "View saved scores" : "Open Restore";
+    public function open-restore() {
+        State.maps-opened();
+        State.restore-tab(true);
+        State.feature = 3;
+    }
     in-out property <bool> logging-in;
     in-out property <string> user-name;
     in-out property <bool> editing-name;
@@ -283,6 +422,9 @@ export global State {
     in-out property <bool> about-open;
     in-out property <bool> terms-ticked;
     in-out property <bool> status-failed;
+    in-out property <bool> report-available;
+    in-out property <bool> report-sending;
+    callback report-scan();
     in-out property <bool> status-done;
     in-out property <bool> progress-waiting;
     in-out property <bool> terms-open;
@@ -359,6 +501,7 @@ export global State {
     in-out property <ScoreInfo> score;
     in-out property <bool> score-open;
     in-out property <image> score-banner;
+    pure callback fit-score-banner(image, int, int) -> image;
     in-out property <bool> score-has-banner;
     callback open-score(int);
     in-out property <int> lost-ranked;

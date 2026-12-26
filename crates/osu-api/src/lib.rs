@@ -143,6 +143,20 @@ fn megabytes(bytes: &usize) -> f64 {
 pub struct Beatmapset {
     pub status: String,
     pub ranked_date: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+impl Beatmapset {
+    pub fn name(&self) -> Option<String> {
+        Some(format!(
+            "{} - {}",
+            self.artist.as_ref()?,
+            self.title.as_ref()?
+        ))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -165,6 +179,8 @@ pub struct User {
     pub statistics: Option<UserStatistics>,
     #[serde(default)]
     pub monthly_playcounts: Vec<MonthlyPlaycount>,
+    #[serde(default)]
+    pub beatmap_playcounts_count: Option<u32>,
     #[serde(default)]
     pub rank_highest: Option<RankHighest>,
     #[serde(default)]
@@ -434,6 +450,8 @@ pub struct MapsAnswer {
 struct MapsQuestion<'a> {
     ids: &'a [u32],
     md5s: &'a [String],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    names: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -479,10 +497,24 @@ struct ServerError {
     retry_after: Option<u64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreRequest {
+    Maps(u32),
+    Scores(u32),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct RestoreCapacity {
+    pub players: u32,
+    pub per_minute: u32,
+    pub remaining_today: u32,
+}
+
 pub struct Server<T> {
     transport: T,
     base: String,
     session: String,
+    names: bool,
 }
 
 impl<T: Transport> Server<T> {
@@ -491,7 +523,13 @@ impl<T: Transport> Server<T> {
             transport,
             base: base.trim_end_matches('/').to_owned(),
             session: String::new(),
+            names: false,
         }
+    }
+
+    pub fn with_names(mut self) -> Self {
+        self.names = true;
+        self
     }
 
     pub fn with_session(mut self, token: &str) -> Self {
@@ -525,6 +563,29 @@ impl<T: Transport> Server<T> {
         }
     }
 
+    pub fn restore(&mut self, owner: u32, request: RestoreRequest) -> Result<Vec<u8>, ApiError> {
+        let (kind, value) = match request {
+            RestoreRequest::Maps(offset) => ("maps", offset),
+            RestoreRequest::Scores(id) => ("scores", id),
+        };
+        let url = format!("{}/api/v1/restore/{owner}/{kind}/{value}", self.base);
+        self.restore_post(&url)
+    }
+
+    pub fn restore_estimate(&mut self, owner: u32) -> Result<RestoreCapacity, ApiError> {
+        let url = format!("{}/api/v1/restore/{owner}/estimate", self.base);
+        let body = self.restore_post(&url)?;
+        from_server(&url, &body)
+    }
+
+    fn restore_post(&mut self, url: &str) -> Result<Vec<u8>, ApiError> {
+        let response = self
+            .transport
+            .post_json(url, b"{}", &self.session)
+            .map_err(unreached)?;
+        owned(url, response)
+    }
+
     pub fn logout(&mut self) -> Result<(), ApiError> {
         if self.session.is_empty() {
             return Ok(());
@@ -546,6 +607,31 @@ impl<T: Transport> Server<T> {
         let response = self
             .transport
             .post_json(&url, body.as_bytes(), &self.session)
+            .map_err(unreached)?;
+        match response.status {
+            200..=299 => Ok(()),
+            status => Err(ApiError::Status { status, url }),
+        }
+    }
+
+    pub fn report_scan(
+        &mut self,
+        version: &str,
+        stages: &[&str],
+        error: &str,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/scan-reports", self.base);
+        let system = match std::env::consts::OS {
+            os @ ("linux" | "macos" | "windows") => os,
+            _ => "other",
+        };
+        let body = to_json(
+            &url,
+            &serde_json::json!({"version": version, "system": system, "stages": stages, "error": error}),
+        )?;
+        let response = self
+            .transport
+            .post_json(&url, &body, &self.session)
             .map_err(unreached)?;
         match response.status {
             200..=299 => Ok(()),
@@ -650,7 +736,14 @@ impl<T: Transport> Server<T> {
 
     pub fn maps(&mut self, ids: &[u32], md5s: &[String]) -> Result<MapsAnswer, ApiError> {
         let url = format!("{}/api/v1/maps", self.base);
-        let body = to_json(&url, &MapsQuestion { ids, md5s })?;
+        let body = to_json(
+            &url,
+            &MapsQuestion {
+                ids,
+                md5s,
+                names: self.names,
+            },
+        )?;
         let response = self
             .transport
             .post_json(&url, &body, &self.session)
@@ -1098,6 +1191,25 @@ mod tests {
     }
 
     #[test]
+    fn the_names_of_sets_come_only_when_asked_for() {
+        let named = r#"{"beatmaps":[{"id":1,"beatmapset_id":20,"checksum":null,"status":"graveyard","beatmapset":{"status":"graveyard","ranked_date":null,"artist":"Camellia","title":"Ghost"}}],"missing_ids":[],"missing_md5s":[],"pending_ids":[],"pending_md5s":[],"retry_after":null}"#;
+        let plain = named.replace(r#","artist":"Camellia","title":"Ghost""#, "");
+        let mut api = server(Fake::default().answer(200, named)).with_names();
+        let answer = api.maps(&[1], &[]).unwrap();
+        assert_eq!(
+            answer.beatmaps[0].beatmapset.as_ref().unwrap().name(),
+            Some("Camellia - Ghost".to_owned())
+        );
+        assert_eq!(
+            api.transport.requests[0],
+            r#"POST https://api.test/api/v1/maps bearer= {"ids":[1],"md5s":[],"names":true}"#
+        );
+        let mut api = server(Fake::default().answer(200, &plain));
+        let answer = api.maps(&[1], &[]).unwrap();
+        assert_eq!(answer.beatmaps[0].beatmapset.as_ref().unwrap().name(), None);
+    }
+
+    #[test]
     fn a_busy_server_says_how_long_to_wait() {
         let mut fake = Fake::default();
         fake.answers.push_back(Response {
@@ -1249,6 +1361,24 @@ mod tests {
             old.agree("2026-11-29"),
             Err(ApiError::Status { status: 404, .. })
         ));
+    }
+
+    #[test]
+    fn scan_reports_post_only_structured_fields_and_do_not_retry() {
+        let mut api = server(Fake::default().answer(429, "")).with_session("tok");
+        assert!(matches!(
+            api.report_scan("7.27.2", &["start", "pp"], "access"),
+            Err(ApiError::Status { status: 429, .. })
+        ));
+        assert_eq!(api.transport.requests.len(), 1);
+        let sent = api.transport.requests[0]
+            .strip_prefix("POST https://api.test/api/v1/scan-reports bearer=tok ")
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_str(sent).unwrap();
+        assert_eq!(data.as_object().unwrap().len(), 4);
+        assert_eq!(data["stages"], serde_json::json!(["start", "pp"]));
+        assert_eq!(data["error"], "access");
+        assert_eq!(data["version"], "7.27.2");
     }
 
     #[test]
@@ -1623,7 +1753,7 @@ mod tests {
     fn user_is_looked_up_by_name_with_previous_names() {
         let fake = Fake::default().answer(200, TOKEN).answer(
             200,
-            r#"{"id":42,"username":"New Name","previous_usernames":["Old"],"country_code":"KZ"}"#,
+            r#"{"id":42,"username":"New Name","previous_usernames":["Old"],"country_code":"KZ","beatmap_playcounts_count":210}"#,
         );
         let mut api = client(fake);
         assert_eq!(
@@ -1634,6 +1764,7 @@ mod tests {
                 previous_usernames: vec!["Old".into()],
                 statistics: None,
                 monthly_playcounts: Vec::new(),
+                beatmap_playcounts_count: Some(210),
                 rank_highest: None,
                 rank_history: None,
             }

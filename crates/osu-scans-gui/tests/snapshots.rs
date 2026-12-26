@@ -535,6 +535,7 @@ fn fake_scan(unicode: bool) -> SavedScan {
         lost_ranked: lost.len() - 3,
         before_cutoff: None,
         timeline: None,
+        restored_timeline: None,
         coverage: None,
         profile: None,
         lost,
@@ -550,6 +551,7 @@ fn fake_scan(unicode: bool) -> SavedScan {
             online,
             extras: Vec::new(),
         }),
+        missing: None,
     }
 }
 
@@ -1590,4 +1592,169 @@ fn render_milestones_snapshot() {
             .save(dir.join(format!("share-{}", image.file)))
             .unwrap();
     }
+}
+
+#[test]
+#[ignore = "writes PNG snapshots to $OSU_SCANS_SNAPSHOTS"]
+fn render_restore_snapshots() {
+    use osu_scans_gui::{MapItem, ScoreRow};
+    let dir = PathBuf::from(std::env::var("OSU_SCANS_SNAPSHOTS").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    let surface = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Offscreen(surface.clone()))).unwrap();
+    let window = MainWindow::new().unwrap();
+    window.show().unwrap();
+    window
+        .window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: SCALE,
+        });
+    let state = window.global::<State>();
+    connect_sample(&state);
+    state.set_logged_in(true);
+    state.set_client(1);
+    state.set_osu_dir("/home/player/osu!".into());
+    state.set_status_failed(true);
+    state.set_report_available(true);
+    state.set_status("Scan failed: access denied while opening a replay".into());
+    draw_sized(&surface, (650.0, 620.0), &dir.join("scan-failure.png"));
+    state.set_status_failed(false);
+    state.set_report_available(false);
+    state.set_status("".into());
+    state.set_tile_maps("20".into());
+    state.set_feature(3);
+    draw_sized(&surface, COMPACT, &dir.join("restore-start.png"));
+    state.set_restore_saved(true);
+    state.set_restored(true);
+    state.set_maps_ready(true);
+    state.set_maps_count(20);
+    state.set_maps_picked(0);
+    state.set_maps_button("Select the sets to download".into());
+    let covers = osu_scans_app::cache::covers_dir();
+    state.set_maps(ModelRc::new(VecModel::from(
+        (1..=20)
+            .map(|id| {
+                let cover = covers
+                    .as_deref()
+                    .and_then(|dir| std::fs::read(dir.join(format!("{id}.jpg"))).ok())
+                    .and_then(|bytes| osu_scans_gui::share::rasters::cover_strip(&bytes).ok())
+                    .map(slint::Image::from_rgba8);
+                MapItem {
+                    set_id: id,
+                    title: format!("Sample Artist - Track {id}").into(),
+                    plays: "Most Played · 18 attempts".into(),
+                    picked: false,
+                    has_cover: cover.is_some(),
+                    cover: cover.unwrap_or_default(),
+                    ..Default::default()
+                }
+            })
+            .collect::<Vec<_>>(),
+    )));
+    state.set_restored_plays(ModelRc::new(VecModel::from(
+        (1..=16)
+            .map(|id| ScoreRow {
+                title: format!("Track {id}").into(),
+                artist: "Sample Artist".into(),
+                version: "Insane".into(),
+                date: "19 March 2025".into(),
+                date_short: "19 Mar 2025".into(),
+                grade: 3,
+                status_icon: 1,
+                acc: "98.51%".into(),
+                pp: format!("{}", 500 - id).into(),
+                beatmap_id: id,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    )));
+    state.set_restored_history_available(true);
+    state.set_private_history(true);
+    state.set_restore_score_count("3,154".into());
+    state.set_restore_checked("300 entries".into());
+    state.set_restore_maps_pending(true);
+    state.set_restore_status(
+        "300 Most Played entries checked. Resume to look for more scores.".into(),
+    );
+    draw_sized(&surface, COMPACT, &dir.join("restore-resume.png"));
+    state.set_restore_maps_pending(false);
+    state.set_restore_estimate("4,672 maps to check · About 1 h 57 min of active time\nThe daily limit may pause this search. Continue after 00:00 UTC.".into());
+    draw_sized(&surface, COMPACT, &dir.join("restore-estimate.png"));
+    state.set_restore_estimate("".into());
+    state.set_restoring(true);
+    state.set_maps_busy(true);
+    state.set_restore_progress(0.42);
+    state.set_restore_status(
+        "1,962 of 4,672 maps checked · 3,154 scores saved · 1 h 8 min left".into(),
+    );
+    state.set_restore_wait(12);
+    draw_sized(&surface, COMPACT, &dir.join("restore-queue.png"));
+    state.set_restore_wait(0);
+    state.set_restore_progress(0.0);
+    state.set_restoring(false);
+    state.set_maps_busy(false);
+    state.set_restore_status("1,962 of 4,672 maps checked. Resume to check the rest.".into());
+    draw_sized(&surface, COMPACT, &dir.join("restore-maps.png"));
+    draw_sized(&surface, (842.0, 620.0), &dir.join("restore-short.png"));
+    draw_sized(&surface, TWO_COLUMNS, &dir.join("restore-wide.png"));
+    state.set_restore_scores_open(true);
+    draw_sized(&surface, COMPACT, &dir.join("restore-scores.png"));
+    state.set_restore_scores_open(false);
+    state.set_restore_complete(true);
+    state.set_restore_score_count("5,913".into());
+    state.set_restore_status("4,672 of 4,672 maps checked".into());
+    draw_sized(&surface, COMPACT, &dir.join("restore-complete.png"));
+    state.set_client(2);
+    draw_sized(&surface, COMPACT, &dir.join("restore-lazer.png"));
+    state.set_client(1);
+    state.set_maps_busy(true);
+    state.set_maps_downloading(true);
+    state.set_maps_picked(11);
+    let mut items: Vec<_> = slint::Model::iter(&state.get_maps()).collect();
+    for (i, row) in items.iter_mut().enumerate() {
+        row.picked = i < 11;
+        if i == 0 {
+            row.title =
+                "An extremely long artist name - An extremely long title in this beatmap set"
+                    .into();
+            row.state = "from osu.direct…".into();
+        }
+    }
+    state.set_maps(ModelRc::new(VecModel::from(items)));
+    state.set_maps_download_progress(5.0 / 11.0);
+    state.set_maps_summary("Downloading 11 sets… 5 done".into());
+    draw_sized(
+        &surface,
+        (650.0, 620.0),
+        &dir.join("restore-downloading.png"),
+    );
+    state.set_maps_busy(false);
+    state.set_maps_downloading(false);
+    let mut items: Vec<_> = slint::Model::iter(&state.get_maps()).collect();
+    for (i, row) in items.iter_mut().enumerate().take(11) {
+        row.picked = i < 3;
+        row.state = if i < 3 { "stopped" } else { "downloaded" }.into();
+        row.tone = if i < 3 { 0 } else { 1 };
+    }
+    state.set_maps(ModelRc::new(VecModel::from(items)));
+    state.set_maps_button("Download 3 sets".into());
+    state.set_maps_picked(3);
+    state.set_maps_summary("8 downloaded, 3 stopped".into());
+    state.set_maps_restart(true);
+    draw_sized(&surface, (650.0, 620.0), &dir.join("restore-stopped.png"));
+    state.set_maps_restart(false);
+    state.set_maps_summary("".into());
+    state.set_feature(2);
+    state.set_private_history(true);
+    draw_sized(&surface, COMPACT, &dir.join("restore-no-maps.png"));
+    state.set_has_results(true);
+    state.set_scan_date("19 Dec 2026".into());
+    let mut timeline = milestones_timeline();
+    timeline.partial = true;
+    let view = osu_scans_gui::timeline_view::view(&timeline, &TimeZone::UTC);
+    use osu_scans_gui::milestones_panel;
+    milestones_panel::show(&state, view.as_ref());
+    let sheets = milestones_panel::milestones(&state, Some(&timeline), None, &TimeZone::UTC);
+    milestones_panel::chart(&state, Some(&timeline), view.as_ref(), None, &sheets, 592.0);
+    draw_sized(&surface, COMPACT, &dir.join("restore-milestones.png"));
 }

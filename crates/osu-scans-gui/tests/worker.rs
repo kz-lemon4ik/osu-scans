@@ -15,9 +15,10 @@ use osu_scans_app::pipeline::{Api, Event, LazerFolder, Source, Step};
 use osu_scans_app::rows::{Hits, LostRow};
 use osu_scans_app::timeline::{CoverageKind, MonthPlays, SavedFirst, SavedTimeline};
 use osu_scans_core::grade::Grade;
+use osu_scans_core::map_table::{MapTable, TableMap, TableSet, parse_md5};
 use osu_scans_core::maps::{FetchedMap, MapCatalog, MapInfo, MapSource, MapStatus};
-use osu_scans_core::missing::OsuFiles;
-use osu_scans_gui::share::rasters::{Fetch, cover_url};
+use osu_scans_core::missing::{MissingMaps, OsuFiles};
+use osu_scans_gui::share::rasters::{Fetch, card_url, cover_url};
 use osu_scans_gui::worker::{Job, Message, Outcome, Sink, create_images, render_command, run};
 use tempfile::TempDir;
 
@@ -117,6 +118,7 @@ impl Api for Fake {
         if self.known {
             Ok(Player {
                 id: 7,
+                played_maps: None,
                 names: vec![name.to_owned()],
                 pp: self.statistics.then_some(1000.0),
                 accuracy: self.statistics.then_some(98.0),
@@ -190,6 +192,7 @@ fn job(root: &Path) -> Job {
     fs::create_dir_all(osu.join("Data/r")).unwrap();
     fs::create_dir_all(osu.join("Songs")).unwrap();
     Job {
+        restored: None,
         source: Source {
             osu_dir: Some(osu.clone()),
             stable: true,
@@ -365,6 +368,68 @@ fn a_loved_play_reaches_unranked_pp_through_osu_db() {
     assert_eq!(potential.extras.len(), 1);
     assert!(saved.timeline.is_none());
 }
+
+#[test]
+fn a_map_in_songs_is_not_listed_as_missing() {
+    let _serial = serial();
+    let root = tempfile::tempdir().unwrap();
+    let job = job(root.path());
+    one_ranked_play(&job);
+    let sink = Recorder::open();
+    let outcome = run(&job, &mut Fake::known(), &sink);
+    if let Some(Message::Failed(text)) = sink.messages.borrow().last() {
+        panic!("{text}");
+    }
+    assert!(matches!(outcome, Outcome::Finished));
+    let listed = history::list(&job.scans_dir);
+    let saved = history::load(&listed[0].folder).unwrap();
+    assert_eq!(saved.missing, Some(MissingMaps::default()));
+}
+
+#[test]
+fn a_map_gone_from_songs_is_listed_with_its_title_from_the_map_table() {
+    let _serial = serial();
+    let root = tempfile::tempdir().unwrap();
+    let mut job = job(root.path());
+    one_play(&job);
+    let osu = job.source.osu_dir.clone().unwrap();
+    fs::remove_file(osu.join("Songs/1 Sample/sample.osu")).unwrap();
+    let table = root.path().join("osu-maps-v1.bin");
+    let entry = TableMap {
+        md5: parse_md5(SAMPLE_MD5).unwrap(),
+        beatmap_id: 7,
+        beatmapset_id: 8,
+        status: MapStatus::Ranked,
+        ranked_at: Some(1_600_000_000),
+    };
+    let named = MapTable::new(osu_scans_app::pipeline::unix_now(), vec![entry]).with_sets([(
+        8,
+        TableSet {
+            title: "Kenji Ninuma - DISCO PRINCE".to_owned(),
+            download_disabled: false,
+        },
+    )]);
+    fs::write(&table, named.to_bytes()).unwrap();
+    job.source.map_table = Some(table);
+    let sink = Recorder::open();
+    let outcome = run(&job, &mut Fake::known(), &sink);
+    if let Some(Message::Failed(text)) = sink.messages.borrow().last() {
+        panic!("{text}");
+    }
+    assert!(matches!(outcome, Outcome::Finished));
+    let listed = history::list(&job.scans_dir);
+    let missing = history::load(&listed[0].folder).unwrap().missing.unwrap();
+    assert_eq!(
+        missing
+            .sets
+            .iter()
+            .map(|set| set.set_id)
+            .collect::<Vec<_>>(),
+        [8]
+    );
+    assert_eq!(missing.title(8), Some("Kenji Ninuma - DISCO PRINCE"));
+}
+
 #[test]
 fn a_scan_keeps_its_pp_history() {
     let _serial = serial();
@@ -382,6 +447,36 @@ fn a_scan_keeps_its_pp_history() {
     let timeline = saved.timeline.expect("the scan keeps its pp history");
     assert_eq!(timeline.systems.len(), 15);
     assert!(timeline.points.iter().any(|point| point.kept > 0.0));
+}
+
+#[test]
+fn restored_history_survives_submission_without_changing_local_evidence() {
+    let _serial = serial();
+    let source = tempfile::tempdir().unwrap();
+    let original = job(source.path());
+    one_ranked_play(&original);
+    run(&original, &mut Fake::known(), &Recorder::open());
+    let saved = history::load(&history::list(&original.scans_dir)[0].folder).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut next = job(root.path());
+    next.restored = Some((7, saved.timeline.unwrap()));
+    assert_eq!(
+        run(&next, &mut Fake::known(), &Recorder::open()),
+        Outcome::Finished
+    );
+    let local = history::load(&history::list(&next.scans_dir)[0].folder).unwrap();
+    assert!(local.timeline.is_none());
+    assert!(local.lost.is_empty());
+    let body = osu_scans_app::submission::body(&local).unwrap();
+    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(sent["scan"]["restored_timeline"]["points"].is_array());
+    assert!(sent["scan"]["timeline"].is_null());
+    assert_eq!(sent["scan"]["coverage"]["kind"], "none");
+    next.restored.as_mut().unwrap().0 = 8;
+    assert_eq!(
+        run(&next, &mut Fake::known(), &Recorder::open()),
+        Outcome::Failed
+    );
 }
 
 #[test]
@@ -697,6 +792,7 @@ fn one_lost_play() -> SavedScan {
         lost_ranked: 1,
         before_cutoff: None,
         timeline: None,
+        restored_timeline: None,
         coverage: None,
         profile: None,
         lost: vec![LostRow {
@@ -728,6 +824,7 @@ fn one_lost_play() -> SavedScan {
             max_combo: 321,
         }],
         potential: None,
+        missing: None,
     }
 }
 
@@ -906,16 +1003,17 @@ fn history_milestones_get_their_covers_with_the_scan() {
         matches!(heard[last_cover + 1], Event::CoversReady),
         "the covers are announced by themselves, the next step may be left out"
     );
-    for set_id in [101, 4242, 4343] {
-        assert!(
-            fetch.asked.contains(&cover_url(set_id)),
-            "{:?}",
-            fetch.asked
-        );
+    for url in [cover_url(101), card_url(4242), card_url(4343)] {
+        assert!(fetch.asked.contains(&url), "{:?}", fetch.asked);
     }
     assert_eq!(fetch.asked.len(), 3);
     let covers = osu_scans_app::cache::covers_dir().unwrap();
-    assert!(covers.join("4242.jpg").is_file(), "{}", covers.display());
+    assert!(
+        covers.join("cards/4242.jpg").is_file(),
+        "{}",
+        covers.display()
+    );
+    assert!(!covers.join("4242.jpg").exists());
 }
 
 #[test]
@@ -940,7 +1038,9 @@ fn a_player_without_statistics_still_gets_a_scan_without_the_potential_top() {
     assert!(matches!(outcome, Outcome::Finished));
     let listed = history::list(&job.scans_dir);
     assert_eq!(listed.len(), 1);
-    assert_eq!(history::load(&listed[0].folder).unwrap().potential, None);
+    let saved = history::load(&listed[0].folder).unwrap();
+    assert_eq!(saved.potential, None);
+    assert_eq!(saved.missing, Some(MissingMaps::default()));
     let lines = logs(&sink);
     assert_eq!(
         lines
@@ -958,4 +1058,81 @@ fn a_player_without_statistics_still_gets_a_scan_without_the_potential_top() {
             .iter()
             .any(|message| matches!(message, Message::Failed(_)))
     );
+}
+
+#[test]
+fn lazer_import_links_the_archive_background_to_the_installed_file() {
+    use osu_scans_app::archives::{self, Answer, Destination, Fetched, Mirror};
+    use osu_scans_core::missing::MissingSet;
+    use osu_scans_gui::share::rasters::{CoverKey, LocalCovers, artwork};
+    use std::{
+        io::{Cursor, Write},
+        sync::atomic::AtomicBool,
+    };
+    use zip::write::SimpleFileOptions;
+    let _serial = serial();
+    let pack = tempfile::tempdir().unwrap();
+    let game = tempfile::tempdir().unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    let mut writer = zip::ZipWriter::new(&mut buffer);
+    let mut bytes = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(800, 310, image::Rgb([90, 115, 85]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let picture = bytes.into_inner();
+    writer
+        .start_file("set/Artwork.png", SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(&picture).unwrap();
+    writer
+        .start_file("set/Test.osu", SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(b"osu file format v14\n[Metadata]\nBeatmapID:101\nBeatmapSetID:77\n[Events]\n0,0,\"artwork.png\",0,0\n").unwrap();
+    writer.finish().unwrap();
+    struct TestMirror(Vec<u8>);
+    impl Mirror for TestMirror {
+        fn fetch(&mut self, _: &str) -> Result<Answer> {
+            Ok(Answer::Archive(self.0.clone()))
+        }
+    }
+    let input = buffer.into_inner();
+    let sets = [MissingSet {
+        set_id: 77,
+        beatmap_ids: vec![101],
+        md5s: vec![],
+        plays: 1,
+    }];
+    let results = archives::deliver(
+        &sets,
+        Destination::Lazer(pack.path()),
+        1,
+        &AtomicBool::new(false),
+        &|| Box::new(TestMirror(input.clone())),
+        &|_, _| {},
+    );
+    assert!(matches!(results[0], Fetched::Saved(_)));
+    let cache = osu_scans_app::cache::covers_dir().unwrap();
+    let stored = archives::lazer_background(&cache, game.path(), 77).unwrap();
+    let hash = stored.file_name().unwrap().to_str().unwrap();
+    osu_scans_app::updates::check_sum(&picture, hash).unwrap();
+    fs::create_dir_all(stored.parent().unwrap()).unwrap();
+    fs::write(&stored, picture).unwrap();
+    let local = LocalCovers {
+        lazer: Some(game.path().to_owned()),
+        ..Default::default()
+    };
+    let mut fetch = Pictures { asked: vec![] };
+    let small = artwork(
+        &[],
+        &[CoverKey::Set(77)],
+        &cache,
+        Some(&local),
+        &mut fetch,
+        &mut |_, _| {},
+    );
+    assert_eq!(small.found.len(), 1);
+    assert!(cache.join("cards/77.jpg").is_file());
+    assert!(fetch.asked.is_empty());
+    fs::write(cache.join("lazer/77"), "../../unrelated").unwrap();
+    assert!(archives::lazer_background(&cache, game.path(), 77).is_none());
 }

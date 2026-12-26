@@ -2,12 +2,15 @@ pub mod account;
 pub mod app;
 pub mod avatar;
 pub mod clipboard;
+mod handoff;
 pub mod layout;
 pub mod log;
+mod map_cards;
 pub mod milestones_panel;
 pub mod newest;
 pub mod previews;
 pub mod profile_view;
+mod restore;
 pub mod scan;
 pub mod scans;
 pub mod send;
@@ -59,8 +62,9 @@ mod tests {
     };
 
     use super::{
-        BarItem, ChartMedal, FootItem, KpiItem, LogEntry, MainWindow, ModPill, Preview, ScoreInfo,
-        ScoreRow, ShareMilestoneLane, ShareMilestonePlay, SourceChip, State, choose_folder,
+        BarItem, ChartMedal, FootItem, KpiItem, LogEntry, MainWindow, MapItem, ModPill, Preview,
+        ScoreInfo, ScoreRow, ShareMilestoneLane, ShareMilestonePlay, SourceChip, State,
+        choose_folder,
     };
 
     fn click_start_scan(window: &MainWindow) {
@@ -94,6 +98,28 @@ mod tests {
             assert!(shown(caption), "{count}");
             assert!(!shown(other), "{count}");
         }
+        state.set_maps_ready(true);
+        for (count, caption, others) in [
+            (1, "set missing", ["sets missing", "all in Songs"]),
+            (2, "sets missing", ["set missing", "all in Songs"]),
+            (0, "all in Songs", ["set missing", "sets missing"]),
+        ] {
+            state.set_maps_count(count);
+            state.set_tile_maps(count.to_string().into());
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+            assert!(shown(caption), "{count}");
+            assert!(others.iter().all(|other| !shown(other)), "{count}");
+        }
+        state.set_restore_saved(true);
+        state.set_maps_count(17);
+        state.set_tile_maps("17".into());
+        settle();
+        assert!(shown("saved history"));
+        assert!(!shown("17"));
+        state.set_restored(true);
+        settle();
+        assert!(shown("17"));
+        assert!(shown("sets missing"));
     }
 
     #[test]
@@ -162,6 +188,7 @@ mod tests {
         activate(&window, "Milestones");
         activate(&window, "Lost scores");
         activate(&window, "Unranked PP");
+        activate(&window, "Restore maps");
         assert_eq!(
             *calls.borrow(),
             ["see-history", "see-full-results", "see-full-results"],
@@ -1175,33 +1202,28 @@ mod tests {
     }
 
     #[test]
-    fn the_next_feature_waits_as_a_locked_tile_after_the_open_ones() {
+    fn every_tile_is_open_once_all_the_features_are_here() {
         let (window, _calls) = keyboard_window();
         let state = window.global::<State>();
         state.set_has_results(true);
         settle();
+        let found = |label: &str| {
+            ElementHandle::find_by_accessible_label(&window, label)
+                .next()
+                .unwrap_or_else(|| panic!("no {label}"))
+        };
         let order: Vec<f32> = ["Milestones", "Unranked PP", "Lost scores", "Restore maps"]
             .iter()
-            .map(|label| {
-                ElementHandle::find_by_accessible_label(&window, label)
-                    .next()
-                    .unwrap_or_else(|| panic!("no {label} tile"))
-                    .absolute_position()
-                    .x
-            })
+            .map(|label| found(label).absolute_position().x)
             .collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
-        assert_eq!(
-            ElementHandle::find_by_accessible_label(&window, "soon").count(),
-            1
-        );
-        ElementHandle::find_by_accessible_label(&window, "Restore maps")
-            .next()
-            .unwrap()
-            .invoke_accessible_default_action();
-        settle();
-        assert_eq!(state.get_feature(), 1);
-        assert!(!state.get_show_results());
+        for gone in ["soon", "Restore maps comes in 7.27.2"] {
+            assert_eq!(
+                ElementHandle::find_by_accessible_label(&window, gone).count(),
+                0,
+                "{gone}"
+            );
+        }
     }
 
     #[test]
@@ -1325,6 +1347,648 @@ mod tests {
                 })
                 .collect::<Vec<_>>(),
         ))
+    }
+
+    #[test]
+    fn a_first_restore_can_return_to_local_scan_in_a_wide_window() {
+        let (window, calls) = keyboard_window();
+        window.window().set_size(LogicalSize::new(1510.0, 824.0));
+        let state = window.global::<State>();
+        state.set_logged_in(true);
+        state.set_connected(true);
+        state.set_feature(3);
+        settle();
+        let start = top_of(&window, "Start restore");
+        assert_eq!(in_panel(&window, "Back"), 0);
+        assert_eq!(in_panel(&window, "Start restore"), 0);
+        activate_as(&window, "Milestones", AccessibleRole::Button);
+        settle();
+        assert_eq!(state.get_feature(), 2);
+        assert_eq!(top_of(&window, "Start scan"), start);
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn online_restore_keeps_the_same_start_action_and_opens_the_existing_milestones() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_osu_dir("/game".into());
+        state.set_client(1);
+        state.set_logged_in(true);
+        state.set_feature(3);
+        state.set_maps_count(1);
+        state.set_maps_picked(1);
+        state.set_maps_button("Download 1 set".into());
+        state.set_maps(ModelRc::new(VecModel::from(vec![MapItem {
+            set_id: 77,
+            title: "Track".into(),
+            ..Default::default()
+        }])));
+        let answers = calls.clone();
+        state.on_restore(move |local| {
+            answers
+                .borrow_mut()
+                .push(if local { "offline" } else { "check" })
+        });
+        let nav = calls.clone();
+        state.on_choose_history(move |private| {
+            nav.borrow_mut()
+                .push(if private { "private" } else { "scan" })
+        });
+        settle();
+        activate(&window, "Start restore");
+        assert_eq!(*calls.borrow(), ["check"]);
+        state.set_maps_ready(true);
+        state.set_restored(true);
+        state.set_restore_saved(true);
+        state.set_restored_history_available(true);
+        state.set_restored_plays(ModelRc::new(VecModel::from(vec![
+            super::ScoreRow::default(),
+        ])));
+        settle();
+        assert_eq!(in_panel(&window, "Start restoring"), 0);
+        assert_eq!(in_panel(&window, "Resume restore"), 1);
+        assert_eq!(in_panel(&window, "Download 1 set"), 1);
+        activate(&window, "Download 1 set");
+        settle();
+        assert!(state.get_maps_confirm());
+        activate(&window, "Cancel");
+        assert!(!state.get_maps_confirm());
+        assert_eq!(*calls.borrow(), ["check"]);
+        window.window().set_size(LogicalSize::new(1984.0, 960.0));
+        settle();
+        assert!(!state.get_restore_scores_open());
+        assert_eq!(in_panel(&window, "Back to local scan"), 0);
+        activate(&window, "Restore results: Missing scores   1");
+        assert!(state.get_restore_scores_open());
+        assert_eq!(state.get_maps_picked(), 1);
+        assert_eq!(state.get_restore_sort(), 3);
+        assert!(state.get_restore_desc());
+        assert_eq!(in_panel(&window, "Milestones"), 0);
+        assert_eq!(in_panel(&window, "Back"), 0);
+        activate_as(&window, "Milestones", AccessibleRole::Button);
+        assert_eq!(state.get_feature(), 2);
+        assert_eq!(*calls.borrow(), ["check", "private"]);
+    }
+
+    #[test]
+    fn the_maps_tile_and_its_panel_work_without_a_mouse() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_osu_dir("/game".into());
+        state.set_client(1);
+        let record = |name: &'static str| {
+            let calls = calls.clone();
+            move || calls.borrow_mut().push(name)
+        };
+        state.on_see_maps(record("see-maps"));
+        state.on_download_maps(record("download-maps"));
+        let opened = calls.clone();
+        state.on_open_set(move |id| {
+            opened
+                .borrow_mut()
+                .push(if id == 77 { "set 77" } else { "other set" })
+        });
+        let picks = calls.clone();
+        state.on_pick_map(move |id, on| {
+            picks.borrow_mut().push(if id == 77 && on {
+                "tick 77"
+            } else {
+                "other tick"
+            })
+        });
+        let all = calls.clone();
+        state.on_pick_all_maps(move |on| {
+            all.borrow_mut()
+                .push(if on { "select all" } else { "clear" })
+        });
+        state.on_find_sets(record("find-sets"));
+        state.on_stop_finding(record("stop-finding"));
+        state.set_has_results(true);
+        settle();
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "New").count(),
+            2,
+            "an earlier scan shows Unranked PP and Restore maps as new"
+        );
+        activate(&window, "Restore maps");
+        assert_eq!(
+            *calls.borrow(),
+            ["see-maps"],
+            "an earlier scan opens Restore maps to scan again"
+        );
+        calls.borrow_mut().clear();
+        state.set_maps_ready(true);
+        state.set_maps_count(1);
+        state.set_tile_maps("1".into());
+        state.set_maps_button("Download 1 set".into());
+        state.set_maps_picked(1);
+        state.set_maps(ModelRc::new(VecModel::from(vec![MapItem {
+            set_id: 77,
+            title: "Beatmap set 77".into(),
+            plays: "3 plays".into(),
+            ..Default::default()
+        }])));
+        settle();
+        activate(&window, "Restore maps");
+        assert_eq!(*calls.borrow(), ["see-maps"]);
+        state.set_feature(3);
+        settle();
+        activate(&window, "Download 1 set");
+        settle();
+        assert!(state.get_maps_confirm());
+        activate(&window, "Download");
+        settle();
+        assert!(!state.get_maps_confirm());
+        activate(&window, "Open Beatmap set 77 on osu!");
+        activate_as(&window, "Beatmap set 77", AccessibleRole::Checkbox);
+        activate_as(
+            &window,
+            "Select all \u{b7} 1 of 1",
+            AccessibleRole::Checkbox,
+        );
+        state.set_maps_left(548);
+        state.set_maps_find_button("Find maps".into());
+        settle();
+        activate(&window, "Find maps");
+        state.set_maps_finding(true);
+        settle();
+        activate(&window, "Stop");
+        assert_eq!(
+            calls.borrow()[1..],
+            [
+                "download-maps",
+                "set 77",
+                "tick 77",
+                "clear",
+                "find-sets",
+                "stop-finding"
+            ]
+        );
+        window.window().set_size(LogicalSize::new(1400.0, 800.0));
+        state.set_feature(1);
+        settle();
+        activate(&window, "Restore maps");
+        assert_eq!(state.get_feature(), 3);
+    }
+
+    #[test]
+    fn about_names_where_the_maps_come_from() {
+        let (window, _calls) = keyboard_window();
+        window.global::<State>().set_about_open(true);
+        settle();
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(
+                &window,
+                "Map downloads: catboy.best, osu.direct and others"
+            )
+            .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn restore_maps_tells_what_to_do_before_a_scan_and_after_a_download() {
+        let (window, _calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_feature(3);
+        settle();
+        let shown = |label: &str| ElementHandle::find_by_accessible_label(&window, label).count();
+        assert_eq!(shown("No scan yet"), 1);
+        state.set_has_results(true);
+        settle();
+        assert_eq!(shown("Scan again"), 1);
+        state.set_maps_ready(true);
+        state.set_maps_count(2);
+        state.set_maps_picked(1);
+        settle();
+        assert_eq!(shown("Select all \u{b7} 1 of 2"), 1);
+        assert_eq!(shown("Clear"), 0);
+        assert_eq!(
+            shown("Press F5 in osu!stable song select to refresh maps"),
+            0
+        );
+        state.set_maps_restart(true);
+        settle();
+        assert_eq!(
+            shown("Press F5 in osu!stable song select to refresh maps"),
+            1
+        );
+    }
+
+    #[test]
+    fn the_open_icon_stands_at_the_right_edge_and_a_status_before_it() {
+        let (window, _calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_has_results(true);
+        state.set_maps_ready(true);
+        state.set_maps_count(1);
+        state.set_feature(3);
+        let row = |status: &str| {
+            ModelRc::new(VecModel::from(vec![MapItem {
+                set_id: 77,
+                title: "Beatmap set 77".into(),
+                plays: "3 plays".into(),
+                state: status.into(),
+                ..Default::default()
+            }]))
+        };
+        let icon = || {
+            let found =
+                ElementHandle::find_by_accessible_label(&window, "Open Beatmap set 77 on osu!")
+                    .next()
+                    .unwrap();
+            found.absolute_position().x + found.size().width
+        };
+        state.set_maps(row(""));
+        settle();
+        let plain = icon();
+        let edge = ElementHandle::find_by_element_type_name(&window, "MapRow")
+            .next()
+            .map(|found| found.absolute_position().x + found.size().width)
+            .unwrap();
+        assert!(edge - plain <= 18.0, "{plain} of {edge}");
+        let places = || ElementHandle::find_by_element_id(&window, "MapRow::status").count();
+        assert_eq!(places(), 0, "an empty status takes no room");
+        state.set_maps(row("already downloaded"));
+        settle();
+        assert_eq!((icon(), places()), (plain, 1));
+        let status = ElementHandle::find_by_accessible_label(&window, "already downloaded")
+            .next()
+            .unwrap();
+        assert!(status.absolute_position().x + status.size().width <= plain - 28.0);
+    }
+
+    fn maps_window(left: i32, count: i32) -> MainWindow {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        window.show().unwrap();
+        window.window().set_size(LogicalSize::new(1440.0, 820.0));
+        let state = window.global::<State>();
+        state.set_osu_dir("/game".into());
+        state.set_client(1);
+        state.set_has_results(true);
+        state.set_maps_ready(true);
+        state.set_maps_left(left);
+        state.set_maps_lookup("548 maps you played are not in Songs.".into());
+        state.set_maps_find_button("Find maps".into());
+        state.set_maps_count(count);
+        state.set_maps_picked(count);
+        state.set_maps_button("Download 1 set".into());
+        state.set_feature(3);
+        settle();
+        window
+    }
+
+    fn top_of(window: &MainWindow, label: &str) -> f32 {
+        ElementHandle::find_by_accessible_label(window, label)
+            .next()
+            .unwrap_or_else(|| panic!("no {label}"))
+            .absolute_position()
+            .y
+    }
+
+    fn in_panel(window: &MainWindow, label: &str) -> usize {
+        ElementHandle::find_by_element_type_name(window, "MapsPanel")
+            .next()
+            .unwrap()
+            .query_descendants()
+            .match_predicate({
+                let label = label.to_owned();
+                move |found| found.accessible_label().as_deref() == Some(label.as_str())
+            })
+            .find_all()
+            .len()
+    }
+
+    fn primary(window: &MainWindow) -> Vec<String> {
+        ElementHandle::find_by_element_type_name(window, "MapsPanel")
+            .next()
+            .unwrap()
+            .query_descendants()
+            .match_predicate(|found| found.type_name().as_deref() == Some("PrimaryButton"))
+            .find_all()
+            .into_iter()
+            .flat_map(|button| {
+                button
+                    .query_descendants()
+                    .match_predicate(|found| {
+                        found.accessible_role() == Some(AccessibleRole::Button)
+                    })
+                    .find_all()
+            })
+            .filter_map(|button| button.accessible_label().map(Into::into))
+            .collect()
+    }
+
+    #[test]
+    fn a_missing_folder_and_lazer_only_offer_a_safe_next_step() {
+        let window = maps_window(0, 1);
+        let state = window.global::<State>();
+        state.set_osu_dir("".into());
+        settle();
+        assert_eq!(
+            in_panel(&window, "Choose the osu!stable folder to download maps."),
+            1
+        );
+        assert!(primary(&window).is_empty());
+        state.set_osu_dir("/old-game".into());
+        state.set_client(2);
+        settle();
+        assert_eq!(in_panel(&window, "Missing maps"), 1);
+        assert!(primary(&window).is_empty());
+        state.set_lazer_dir("/lazer".into());
+        settle();
+        assert_eq!(primary(&window), ["Download 1 set"]);
+        assert_eq!(in_panel(&window, "Download maps into lazer"), 1);
+        state.set_client(3);
+        settle();
+        assert_eq!(primary(&window), ["Download 1 set"]);
+    }
+
+    #[test]
+    fn missing_history_offers_saved_scores_without_starting_a_search() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_has_results(true);
+        state.set_feature(2);
+        state.set_history_gone("No replays".into());
+        let answers = calls.clone();
+        state.on_restore(move |local| {
+            answers
+                .borrow_mut()
+                .push(if local { "offline" } else { "check" })
+        });
+        settle();
+        assert_eq!(
+            ElementHandle::find_by_accessible_label(&window, "Open Restore").count(),
+            0
+        );
+        state.set_logged_in(true);
+        settle();
+        activate(&window, "Open Restore");
+        assert_eq!(state.get_feature(), 3);
+        assert!(calls.borrow().is_empty());
+        state.set_feature(2);
+        state.set_profile_ready(true);
+        state.set_restore_saved(true);
+        settle();
+        activate(&window, "View saved scores");
+        assert_eq!(state.get_feature(), 3);
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_empty_local_scan_does_not_claim_to_have_checked_the_profile() {
+        let (window, _) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_logged_in(true);
+        state.set_connected(true);
+        state.set_maps_ready(true);
+        state.set_has_results(true);
+        state.set_tile_maps("0".into());
+        settle();
+        let shown = |text| ElementHandle::find_by_accessible_label(&window, text).count();
+        assert_eq!(shown("all in Songs"), 0);
+        assert_eq!(shown("from osu!"), 1);
+        state.set_feature(3);
+        state.set_maps_busy(true);
+        state.set_maps_downloading(true);
+        state.set_restore_scores_open(true);
+        settle();
+        assert_eq!(in_panel(&window, "Stop downloads"), 1);
+        assert_eq!(in_panel(&window, "Restore scores"), 0);
+        state.set_maps_stopping(true);
+        settle();
+        assert_eq!(in_panel(&window, "Finishing active downloads"), 1);
+    }
+
+    #[test]
+    fn restore_actions_and_select_all_stay_in_place_on_a_narrow_screen() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.set_logged_in(true);
+        state.set_restore_scores_open(true);
+        state.set_client(1);
+        state.set_osu_dir("/game".into());
+        state.set_restored(true);
+        state.set_restore_complete(true);
+        state.set_maps_ready(true);
+        state.set_maps_count(1);
+        settle();
+        let start = top_of(&window, "Start restore");
+        activate(&window, "Restore results: Missing maps   1");
+        assert!(!state.get_restore_scores_open());
+        settle();
+        let all = top_of(&window, "Select all");
+        let download = top_of(&window, "Download");
+        state.set_maps_picked(1);
+        state.set_maps_button("Download 1 set".into());
+        settle();
+        assert_eq!(top_of(&window, "Select all"), all);
+        assert_eq!(top_of(&window, "Download 1 set"), download);
+        assert_eq!(top_of(&window, "Start restore"), start);
+        assert_eq!(in_panel(&window, "Selected only"), 0);
+        activate(&window, "Download 1 set");
+        assert!(state.get_maps_confirm());
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn offline_map_selection_keeps_the_first_row_in_place() {
+        let (window, _) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.set_logged_in(true);
+        state.set_offline_preview(true);
+        state.set_restored(true);
+        state.set_osu_dir("/game".into());
+        state.set_client(1);
+        state.set_maps_ready(true);
+        state.set_maps_count(1);
+        state.set_maps(ModelRc::new(VecModel::from(vec![MapItem {
+            set_id: 7,
+            title: "Test song".into(),
+            ..Default::default()
+        }])));
+        settle();
+        let before = top_of(&window, "Test song");
+        state.set_maps_picked(1);
+        state.set_maps_button("Download 1 set".into());
+        settle();
+        assert_eq!(in_panel(&window, "Download 1 set"), 1);
+        activate(&window, "Download 1 set");
+        assert!(state.get_maps_confirm());
+        state.invoke_approve_download();
+        assert!(state.get_maps_confirm());
+        state.set_maps_confirm(false);
+        assert_eq!(top_of(&window, "Test song"), before);
+    }
+
+    #[test]
+    fn opening_saved_restore_data_stays_offline_and_skips_empty_history() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_logged_in(true);
+        state.set_restore_saved(true);
+        state.set_feature(3);
+        let answers = calls.clone();
+        state.on_restore(move |local| {
+            answers
+                .borrow_mut()
+                .push(if local { "offline" } else { "check" })
+        });
+        settle();
+        assert_eq!(in_panel(&window, "View saved"), 0);
+        assert!(calls.borrow().is_empty());
+        state.set_restore_read(true);
+        settle();
+        assert_eq!(in_panel(&window, "No folder check saved"), 1);
+        assert!(!state.get_restoring());
+        activate(&window, "Recheck folder");
+        assert_eq!(*calls.borrow(), ["offline"]);
+        state.set_restoring(true);
+        state.set_restore_reviewing(true);
+        state.set_restored_plays(ModelRc::new(VecModel::from(vec![
+            super::ScoreRow::default(),
+        ])));
+        settle();
+        activate(&window, "Restore results: Missing scores   1");
+        assert!(state.get_restore_scores_open());
+        state.set_restore_scores_open(false);
+        state.set_restoring(false);
+        state.set_restore_reviewing(false);
+        state.set_restored(true);
+        state.set_restore_maps_pending(true);
+        state.set_restore_checked("300 entries".into());
+        settle();
+        assert_eq!(
+            in_panel(&window, "Map search paused\n300 entries · Progress saved"),
+            1
+        );
+        assert_eq!(in_panel(&window, "Resume restore"), 1);
+        assert_eq!(in_panel(&window, "Continue"), 0);
+        state.set_restore_maps_pending(false);
+        state.set_restore_complete(true);
+        settle();
+        assert_eq!(in_panel(&window, "Start restore"), 1);
+        assert_eq!(in_panel(&window, "Milestones"), 0);
+        assert_eq!(*calls.borrow(), ["offline"]);
+    }
+
+    #[test]
+    fn restore_maps_starts_with_finding_the_maps() {
+        let window = maps_window(548, 1);
+        assert_eq!(primary(&window), ["Find maps"]);
+        assert!(top_of(&window, "Find maps") < top_of(&window, "Download 1 set"));
+        for step in [
+            "1",
+            "Find the missing maps",
+            "2",
+            "Download maps into Songs",
+        ] {
+            assert_eq!(in_panel(&window, step), 1, "{step}");
+        }
+        for old in ["Look them up", "Change folder"] {
+            assert_eq!(in_panel(&window, old), 0, "{old}");
+        }
+        let state = window.global::<State>();
+        state.set_maps_busy(true);
+        state.set_maps_finding(true);
+        state.set_maps_find_summary("25 of 548".into());
+        settle();
+        let shown = ["Find maps", "Stop", "25 of 548"].map(|label| in_panel(&window, label));
+        assert_eq!(shown, [0, 1, 1]);
+    }
+
+    #[test]
+    fn once_the_maps_are_found_the_download_is_the_main_button() {
+        let window = maps_window(0, 1);
+        assert_eq!(primary(&window), ["Download 1 set"]);
+        let shown = ["Find the missing maps", "2"].map(|label| in_panel(&window, label));
+        assert_eq!(shown, [0, 0]);
+        window.global::<State>().set_maps_found(true);
+        settle();
+        let shown = ["All maps are looked up", "2"].map(|label| in_panel(&window, label));
+        assert_eq!(shown, [1, 1]);
+        assert_eq!(primary(&window), ["Download 1 set"]);
+    }
+
+    #[test]
+    fn before_anything_is_found_there_is_nothing_to_download() {
+        let window = maps_window(548, 0);
+        assert_eq!(primary(&window), ["Find maps"]);
+        let shown = ["Download 1 set", "Nothing found yet"].map(|label| in_panel(&window, label));
+        assert_eq!(shown, [0, 1]);
+        let state = window.global::<State>();
+        state.set_maps_left(0);
+        state.set_maps_empty_title("Nothing to restore".into());
+        settle();
+        assert_eq!(in_panel(&window, "Nothing to restore"), 1);
+        assert!(primary(&window).is_empty());
+    }
+
+    #[test]
+    fn the_line_under_the_search_tells_how_it_ended_or_what_is_gone() {
+        let window = maps_window(504, 1);
+        let state = window.global::<State>();
+        let gone = "63 maps can't be restored: deleted or changed on osu!";
+        let ended = "Search stopped. 44 of 548 maps checked";
+        let shown = || {
+            settle();
+            [gone, ended].map(|label| in_panel(&window, label))
+        };
+        assert_eq!(shown(), [0, 0]);
+        state.set_maps_unknown(gone.into());
+        assert_eq!(shown(), [1, 0]);
+        assert!(top_of(&window, gone) > top_of(&window, "Find maps"));
+        state.set_maps_find_summary(ended.into());
+        assert_eq!(shown(), [0, 1]);
+        state.set_maps_finding(true);
+        state.set_maps_find_summary("25 of 504".into());
+        assert_eq!(shown(), [1, 0]);
+    }
+
+    #[test]
+    fn the_bar_of_the_search_grows_with_its_answers() {
+        let window = maps_window(548, 1);
+        let state = window.global::<State>();
+        state.set_maps_busy(true);
+        state.set_maps_finding(true);
+        let width = || {
+            settle();
+            ElementHandle::find_by_element_id(&window, "FindStep::filled")
+                .next()
+                .expect("the bar of the search")
+                .size()
+                .width
+        };
+        state.set_maps_find_progress(0.25);
+        let quarter = width();
+        assert!(quarter > 10.0);
+        state.set_maps_find_progress(0.5);
+        assert!((width() - 2.0 * quarter).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_steps_of_restore_maps_stay_where_they_are_while_a_search_runs() {
+        let window = maps_window(548, 1);
+        let state = window.global::<State>();
+        let places = || {
+            [
+                "Find the missing maps",
+                "Download maps into Songs",
+                "Download 1 set",
+            ]
+            .map(|label| top_of(&window, label))
+        };
+        let before = places();
+        state.set_maps_busy(true);
+        state.set_maps_finding(true);
+        state.set_maps_find_summary("25 of 548".into());
+        settle();
+        assert_eq!(places(), before);
     }
 
     #[test]
@@ -2904,6 +3568,7 @@ mod tests {
         state.set_connected(true);
         state.set_has_results(true);
         state.set_history_ready(true);
+        state.set_maps_ready(true);
         let shown = |label: &str| ElementHandle::find_by_accessible_label(&window, label).count();
         settle();
         assert_eq!((shown("scan again"), shown("none played")), (1, 0));
@@ -2925,6 +3590,7 @@ mod tests {
         state.set_connected(true);
         state.set_has_results(true);
         state.set_has_extras(true);
+        state.set_maps_ready(true);
         state.set_history_ready(false);
         settle();
         assert_eq!(
