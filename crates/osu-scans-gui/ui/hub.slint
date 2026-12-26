@@ -11,6 +11,15 @@ component Tile inherits Rectangle {
     in property <bool> selected;
     in property <bool> ready: true;
     in property <bool> locked;
+    in property <bool> fresh;
+    if root.fresh && root.ready && !root.selected: Rectangle {
+        width: 7px;
+        height: 7px;
+        x: parent.width - 16px;
+        y: 9px;
+        border-radius: 4px;
+        background: T.up;
+    }
     in property <int> size: 2;
     property <bool> compact: root.size == 0;
     property <bool> open: root.ready && !root.locked;
@@ -147,11 +156,13 @@ export component Roster inherits HorizontalLayout {
         size: root.size;
         icon: @image-url("../assets/i-chart.svg");
         title: "Milestones";
-        ready: State.has-results || State.restored-history-available || (root.two-columns && State.feature == 3 && State.logged-in);
+        ready: State.has-results || State.restored-history-available;
         spark: State.history-ready ? State.tile-spark : "";
-        caption: State.private-history || (State.feature == 3 && State.restored-history-available && !State.history-ready) ? "restored" : !State.has-results && State.feature == 3 && State.logged-in ? "local scan" : !State.has-results ? "scan first" : (State.history-ready ? State.tile-spark-caption : State.history-busy ? "counting…" : State.tile-gone != "" ? State.tile-gone : "scan again");
+        caption: State.private-history || (State.feature == 3 && State.restored-history-available && !State.history-ready) ? "restored" : !State.has-results ? "scan first" : (State.history-ready ? State.tile-spark-caption : State.history-busy ? "counting…" : State.restore-scan-done && State.profile-ready ? "profile stats" : State.tile-gone != "" ? State.tile-gone : "scan again");
         selected: root.two-columns && State.feature == 2;
+        fresh: State.new-milestones;
         clicked => {
+            State.new-milestones = false;
             if (State.feature == 3 && State.restored-history-available) {
                 State.choose-history(true);
             }
@@ -170,7 +181,9 @@ export component Roster inherits HorizontalLayout {
         value: State.has-extras ? State.tile-unranked : State.has-results && !State.extras-counted ? "New" : "";
         caption: !State.has-results ? "scan first" : (State.has-extras ? (root.size == 0 ? "pp" : "pp if they counted") : State.extras-counted ? "none played" : "scan again");
         selected: root.two-columns && State.feature == 1 && State.tab >= 2;
+        fresh: State.new-unranked;
         clicked => {
+            State.new-unranked = false;
             if (root.two-columns) {
                 State.feature = 1;
             } else {
@@ -187,7 +200,9 @@ export component Roster inherits HorizontalLayout {
         value: State.has-results ? State.tile-lost : "";
         caption: !State.has-results ? "scan first" : State.lost-count == 1 ? "lost play" : "lost plays";
         selected: root.two-columns && State.feature == 1 && State.tab < 2;
+        fresh: State.new-lost;
         clicked => {
+            State.new-lost = false;
             if (root.two-columns) {
                 State.feature = 1;
             } else {

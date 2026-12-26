@@ -76,11 +76,11 @@ pub fn first_estimate(entries: u32, maps_only: bool) -> String {
     } else {
         duration(seconds)
     };
-    if maps_only {
-        format!("~{time} for Most Played")
-    } else {
-        format!("~{time} if all maps need scores")
-    }
+    format!("~{time}")
+}
+
+pub fn long_search(entries: u32) -> bool {
+    f64::from(entries) * RESTORE_INTERVAL.as_secs_f64() >= 600.0
 }
 
 fn seconds_per_map(capacity: RestoreCapacity) -> f64 {
@@ -690,13 +690,14 @@ mod tests {
 
     #[test]
     fn initial_estimates_use_index_pages_and_one_lookup_per_difficulty() {
-        assert_eq!(first_estimate(5184, true), "~1 min 18 s for Most Played");
-        assert_eq!(
-            first_estimate(5184, false),
-            "~2 h 11 min if all maps need scores"
-        );
-        assert_eq!(first_estimate(100, true), "~3 s for Most Played");
-        assert_eq!(first_estimate(5, false), "~9 s if all maps need scores");
+        assert_eq!(first_estimate(5184, true), "~1 min 18 s");
+        assert_eq!(first_estimate(5184, false), "~2 h 11 min");
+        assert_eq!(first_estimate(100, true), "~3 s");
+        assert_eq!(first_estimate(5, false), "~9 s");
+        assert_eq!(first_estimate(5228, false), "~2 h 13 min");
+        assert_eq!(first_estimate(5228, true), "~1 min 20 s");
+        assert!(!long_search(5));
+        assert!(long_search(5228));
     }
 
     #[test]

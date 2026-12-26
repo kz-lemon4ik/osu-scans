@@ -1350,22 +1350,84 @@ mod tests {
     }
 
     #[test]
-    fn a_first_restore_can_return_to_local_scan_in_a_wide_window() {
+    fn restore_keeps_a_separate_scan_action_and_two_estimates_at_every_width() {
         let (window, calls) = keyboard_window();
-        window.window().set_size(LogicalSize::new(1510.0, 824.0));
         let state = window.global::<State>();
         state.set_logged_in(true);
         state.set_connected(true);
+        state.set_restore_scores_time("~2 h 13 min".into());
+        state.set_restore_maps_time("~1 min 20 s".into());
         state.set_feature(3);
-        settle();
-        let start = top_of(&window, "Start restore");
+        let answers = calls.clone();
+        state.on_start_scan(move || answers.borrow_mut().push("local"));
+        let answers = calls.clone();
+        state.on_restore(move |local| {
+            answers
+                .borrow_mut()
+                .push(if local { "offline" } else { "search" })
+        });
+        for width in [650.0, 1300.0, 1510.0, 2100.0] {
+            window.window().set_size(LogicalSize::new(width, 824.0));
+            settle();
+            assert_eq!(in_panel(&window, "Start restore"), 1);
+            assert_eq!(in_panel(&window, "Start scan"), 0);
+            assert_eq!(in_panel(&window, "~2 h 13 min"), 1);
+            assert_eq!(in_panel(&window, "~1 min 20 s"), 1);
+            let top = top_of(&window, "Start restore");
+            assert_eq!(top_of(&window, "Scores & maps"), top);
+            assert_eq!(top_of(&window, "Maps only"), top);
+        }
         assert_eq!(in_panel(&window, "Back"), 0);
-        assert_eq!(in_panel(&window, "Start restore"), 0);
-        activate_as(&window, "Milestones", AccessibleRole::Button);
-        settle();
-        assert_eq!(state.get_feature(), 2);
-        assert_eq!(top_of(&window, "Start scan"), start);
+        let scan = top_of(&window, "Start scan");
+        activate_as(&window, "Maps only", AccessibleRole::RadioButton);
         assert!(calls.borrow().is_empty());
+        activate(&window, "Start restore");
+        assert!(state.get_restore_maps_only());
+        assert!(!state.get_restore_scores_open());
+        activate(&window, "Start scan");
+        state.set_has_results(true);
+        activate_as(&window, "Milestones", AccessibleRole::Button);
+        assert_eq!(state.get_feature(), 2);
+        assert_eq!(top_of(&window, "Start scan"), scan);
+        assert_eq!(*calls.borrow(), ["search", "local"]);
+    }
+
+    #[test]
+    fn checking_again_keeps_results_until_a_search_is_requested() {
+        let (window, calls) = keyboard_window();
+        let state = window.global::<State>();
+        state.set_logged_in(true);
+        state.set_client(1);
+        state.set_restored(true);
+        state.set_restore_complete(true);
+        state.set_restore_saved(true);
+        state.set_restore_score_count("8".into());
+        state.set_restore_scores_open(true);
+        state.set_maps_count(5);
+        state.set_feature(3);
+        let answers = calls.clone();
+        state.on_restore(move |_| answers.borrow_mut().push("search"));
+        settle();
+        assert_eq!(in_panel(&window, "Add scores to osu!stable"), 1);
+        activate(&window, "Show missing maps");
+        assert!(!state.get_restore_scores_open());
+        assert_eq!(in_panel(&window, "Install maps in osu!stable"), 1);
+        state.set_client(2);
+        settle();
+        assert_eq!(in_panel(&window, "Install maps in osu!lazer"), 1);
+        activate(&window, "Check again");
+        activate_as(&window, "Maps only", AccessibleRole::RadioButton);
+        assert!(state.get_restore_choice_maps());
+        assert!(!state.get_restore_maps_only());
+        activate(&window, "Back to results");
+        assert!(!state.get_restore_scores_open());
+        assert_eq!(in_panel(&window, "Install maps in osu!lazer"), 1);
+        assert!(calls.borrow().is_empty());
+        activate(&window, "Check again");
+        assert!(!state.get_restore_choice_maps());
+        activate(&window, "Start restore");
+        assert_eq!(*calls.borrow(), ["search"]);
+        assert!(state.get_restore_scores_open());
     }
 
     #[test]
@@ -1398,6 +1460,7 @@ mod tests {
         settle();
         activate(&window, "Start restore");
         assert_eq!(*calls.borrow(), ["check"]);
+        state.set_restore_scores_open(false);
         state.set_maps_ready(true);
         state.set_restored(true);
         state.set_restore_saved(true);
@@ -1408,8 +1471,8 @@ mod tests {
         settle();
         assert_eq!(in_panel(&window, "Start restoring"), 0);
         assert_eq!(in_panel(&window, "Resume restore"), 1);
-        assert_eq!(in_panel(&window, "Download 1 set"), 1);
-        activate(&window, "Download 1 set");
+        assert_eq!(in_panel(&window, "Install maps in osu!stable"), 1);
+        activate(&window, "Install maps in osu!stable");
         settle();
         assert!(state.get_maps_confirm());
         activate(&window, "Cancel");
@@ -1777,20 +1840,20 @@ mod tests {
         state.set_maps_ready(true);
         state.set_maps_count(1);
         settle();
-        let start = top_of(&window, "Start restore");
+        let start = top_of(&window, "Check again");
         activate(&window, "Restore results: Missing maps   1");
         assert!(!state.get_restore_scores_open());
         settle();
         let all = top_of(&window, "Select all");
-        let download = top_of(&window, "Download");
+        let download = top_of(&window, "Install maps in osu!stable");
         state.set_maps_picked(1);
         state.set_maps_button("Download 1 set".into());
         settle();
         assert_eq!(top_of(&window, "Select all"), all);
-        assert_eq!(top_of(&window, "Download 1 set"), download);
-        assert_eq!(top_of(&window, "Start restore"), start);
+        assert_eq!(top_of(&window, "Install maps in osu!stable"), download);
+        assert_eq!(top_of(&window, "Check again"), start);
         assert_eq!(in_panel(&window, "Selected only"), 0);
-        activate(&window, "Download 1 set");
+        activate(&window, "Install maps in osu!stable");
         assert!(state.get_maps_confirm());
         assert!(calls.borrow().is_empty());
     }
@@ -1817,8 +1880,8 @@ mod tests {
         state.set_maps_picked(1);
         state.set_maps_button("Download 1 set".into());
         settle();
-        assert_eq!(in_panel(&window, "Download 1 set"), 1);
-        activate(&window, "Download 1 set");
+        assert_eq!(in_panel(&window, "Install maps in osu!stable"), 1);
+        activate(&window, "Install maps in osu!stable");
         assert!(state.get_maps_confirm());
         state.invoke_approve_download();
         assert!(state.get_maps_confirm());
@@ -1863,16 +1926,14 @@ mod tests {
         state.set_restore_maps_pending(true);
         state.set_restore_checked("300 entries".into());
         settle();
-        assert_eq!(
-            in_panel(&window, "Map search paused\n300 entries · Progress saved"),
-            1
-        );
+        assert_eq!(in_panel(&window, "Map search paused"), 1);
+        assert_eq!(in_panel(&window, "300 entries · Progress saved"), 1);
         assert_eq!(in_panel(&window, "Resume restore"), 1);
         assert_eq!(in_panel(&window, "Continue"), 0);
         state.set_restore_maps_pending(false);
         state.set_restore_complete(true);
         settle();
-        assert_eq!(in_panel(&window, "Start restore"), 1);
+        assert_eq!(in_panel(&window, "Check again"), 1);
         assert_eq!(in_panel(&window, "Milestones"), 0);
         assert_eq!(*calls.borrow(), ["offline"]);
     }

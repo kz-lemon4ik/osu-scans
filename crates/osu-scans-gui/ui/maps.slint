@@ -1,4 +1,3 @@
-import { RestoreAction } from "controls.slint";
 import { ListView } from "std-widgets.slint";
 import { T } from "theme.slint";
 import { State, MapItem } from "state.slint";
@@ -349,69 +348,169 @@ component RestoreMeter inherits Rectangle {
 component SearchMode inherits Rectangle {
     in property <string> label;
     in property <bool> maps-only;
-    property <bool> checked: State.restore-maps-only == root.maps-only;
-    property <bool> enabled: !State.busy && !State.maps-busy && !State.restore-opening && !State.restore-paused;
-    opacity: root.enabled || root.checked ? 1 : 0.55;
-    height: 24px;
+    property <bool> checked: State.restore-choice-maps == root.maps-only;
+    property <string> estimate: root.maps-only ? (State.restore-maps-time == "" ? "~15 s / 1,000 maps" : State.restore-maps-time) : (State.restore-scores-time == "" ? "~25 min / 1,000 maps" : State.restore-scores-time);
+    property <color> timing: !root.maps-only && (State.restore-scores-time == "" || State.restore-long) ? T.warn : T.k2;
+    height: 74px;
+    border-radius: 9px;
+    border-width: root.checked ? 2px : 1px;
+    border-color: root.checked || ta.has-hover ? T.acc : T.togb;
+    background: root.checked ? #39324c : ta.has-hover ? T.btn : T.tog;
     accessible-role: radio-button;
     accessible-label: root.label;
+    accessible-description: root.estimate;
     accessible-checkable: true;
     accessible-checked: root.checked;
-    accessible-enabled: root.enabled;
-    accessible-action-default => { if (root.enabled) { State.restore-maps-only = root.maps-only; State.restore-tab(!root.maps-only); } }
-    ring := Rectangle {
-        x: 0px;
-        y: 3px;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
-        border-width: 2px;
-        border-color: root.checked || ta.has-hover ? T.acc : T.togb;
-        background: root.checked ? T.tog-on : T.field;
-        if root.checked: Rectangle {
-            x: 4px;
-            y: 4px;
-            width: 10px;
-            height: 10px;
-            background: T.acc;
-            border-radius: 5px;
+    accessible-enabled: true;
+    accessible-action-default => { State.restore-choice-maps = root.maps-only; }
+    HorizontalLayout {
+        padding-left: root.width < 200px ? 9px : 15px;
+        padding-right: 5px;
+        spacing: root.width < 200px ? 7px : 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: 2px;
+                border-color: root.checked ? T.acc : T.arrow;
+                if root.checked: Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    background: T.acc;
+                    border-radius: 5px;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 5px;
+            Text {
+                text: root.label;
+                color: #ffffff;
+                font-size: root.width < 200px ? T.text-title : T.text-number;
+                font-weight: 600;
+                accessible-role: none;
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("../assets/i-clock.svg");
+                        colorize: root.timing;
+                        image-fit: contain;
+                    }
+                }
+                Text {
+                    text: root.estimate;
+                    font-size: root.width < 216px ? T.text-meta : T.text-title;
+                    color: root.timing;
+                    font-weight: 500;
+                }
+            }
         }
     }
-    Text {
-        x: 26px;
-        text: root.label;
-        color: #ffffff;
-        font-size: T.text-body;
-        font-weight: 500;
-        vertical-alignment: center;
-        accessible-role: none;
-    }
     KeyFocus {
-        active: root.enabled;
-        press => { State.restore-maps-only = root.maps-only; State.restore-tab(!root.maps-only); }
+        active: true;
+        press => { State.restore-choice-maps = root.maps-only; }
     }
     ta := TouchArea {
-        enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => { State.restore-maps-only = root.maps-only; State.restore-tab(!root.maps-only); }
+        clicked => { State.restore-choice-maps = root.maps-only; }
+    }
+}
+
+component RestoreChoices inherits Rectangle {
+    height: 136px;
+    background: T.card;
+    border-radius: 13px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        row := Rectangle {
+            height: 74px;
+            min-width: 0px;
+            property <length> cell: (self.width - 20px) / 3;
+            SearchMode { x: 0px; width: row.cell; label: "Scores & maps"; }
+            SearchMode { x: row.cell + 10px; width: row.cell; label: "Maps only"; maps-only: true; }
+            PrimaryButton {
+                x: parent.width - self.width;
+                width: row.cell;
+                height: 74px;
+                text: "Start restore";
+                text-size: T.text-number;
+                clicked => { State.start-restore(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    width: 15px;
+                    height: 15px;
+                    source: @image-url("../assets/i-clock.svg");
+                    image-fit: contain;
+                    colorize: T.k2;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: "Estimates assume a first search. Queues and daily limits may add time.";
+                font-size: T.text-body;
+                color: T.k2;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component RestoreAction inherits SecondaryButton {
+    property <bool> pausing: State.restore-status == "Pausing…";
+    text: State.busy ? "Cancel scan"
+        : State.maps-downloading ? (State.maps-stopping ? "Stopping…" : "Stop downloads")
+        : State.maps-finding ? "Stop map search"
+        : State.restore-reviewing ? "Checking folder…"
+        : State.restoring ? (root.pausing ? "Pausing…" : "Pause restore")
+        : State.restore-retry ? "Retry"
+        : State.restore-paused || State.restore-unreviewed ? "Resume restore" : "Check again";
+    enabled: !State.restore-opening && !State.restore-reviewing && !root.pausing && !State.maps-stopping && (!State.maps-busy || State.maps-downloading || State.maps-finding || State.restoring);
+    tip: State.busy ? "Stop the scan" : State.maps-downloading ? "Active downloads can finish" : State.restoring ? "Pause and keep your progress"
+        : State.restore-local-retry ? "The app will check your local files again." : State.restore-paused || State.restore-unreviewed ? "Continue the saved search" : State.restore-retry ? "Retry the last search" : "Choose what to look for before starting another search";
+    clicked => {
+        if (State.busy) { State.cancel-scan(); }
+        else if (State.maps-downloading) { State.stop-downloads(); }
+        else if (State.maps-finding) { State.stop-finding(); }
+        else if (State.restoring || State.restore-retry || State.restore-paused || State.restore-unreviewed) { State.restore(State.restore-local-retry); }
+        else { State.configure-restore(); }
     }
 }
 
 component RestoreBar inherits Rectangle {
+    in property <bool> compact;
     property <bool> download: State.maps-downloading;
     property <bool> finding: State.maps-finding;
     property <bool> ready: State.restore-complete || State.restore-estimate != "";
+    property <bool> failed: State.restore-retry || (State.restore-scan-result != "" && !State.restore-scan-done);
     property <bool> working: State.busy || State.restoring || root.download || root.finding;
     property <bool> waiting: State.restore-wait > 0;
-    property <string> title: State.busy ? "Scanning local replays" : root.download ? (State.maps-stopping ? "Finishing active downloads" : "Downloading maps")
+    property <string> title: State.busy ? (State.restore-scanning ? "2 of 2 · Scanning local replays" : "Scanning local replays") : root.download ? (State.maps-stopping ? "Finishing active downloads" : "Downloading maps")
         : root.finding ? "Looking up local maps"
         : root.waiting ? "Waiting for a slot · " + State.restore-wait + "s"
         : State.restore-reviewing ? "Checking local files"
-        : State.restoring ? (State.restore-progress < 0 ? "Reading Most Played" : "Restoring scores")
+        : State.restoring ? (State.restore-progress < 0 ? "1 of 2 · Reading Most Played" : "1 of 2 · Restoring scores")
         : State.restore-retry ? "Search interrupted"
         : State.restore-opening ? "Opening saved results"
         : State.restore-unreviewed ? "Saved progress"
         : State.maps-restart ? "Press F5 in osu!stable song select"
+        : State.restore-scan-result != "" ? State.restore-scan-result
         : State.restore-complete ? "Search complete"
         : State.restore-estimate != "" ? "Map search complete"
         : State.restore-paused ? (State.restore-maps-pending ? "Map search paused" : "Score search paused")
@@ -421,16 +520,24 @@ component RestoreBar inherits Rectangle {
         : State.restoring || State.restore-retry ? State.restore-status
         : State.maps-summary != "" ? State.maps-summary
         : State.restore-unreviewed ? "Recheck folder compares saved scores with your files."
+        : State.restore-scan-result != "" && !State.restore-scan-done ? State.status
+        : State.restore-scan-done && State.restore-maps-only ? "Your local scan is ready. You can install missing maps below."
+        : State.restore-scan-done && State.restore-added > 0 ? State.restore-added + (State.restore-added == 1 ? " score added to your history." : " scores added to your history.") + " Restored scores stay out of rankings."
+        : State.restore-scan-done && State.maps-count > 0 ? "Install the missing maps and recheck your folder to calculate historical pp."
+        : State.restore-scan-done ? "Your local scan is ready."
         : State.restore-snapshot != "" ? State.restore-snapshot
         : State.maps-find-summary != "" ? State.maps-find-summary
         : State.restore-estimate != "" ? (State.restore-maps-only ? "Score search skipped" : State.restore-estimate)
         : State.restore-paused ? State.restore-checked + " · Progress saved"
         : State.restore-checked != "" ? State.restore-checked
-        : State.restore-opening ? ""
-        : State.restore-maps-only ? (State.restore-maps-time != "" ? State.restore-maps-time : "~15 s per 1,000 maps")
-        : (State.restore-scores-time != "" ? State.restore-scores-time : "~25 min per 1,000 score checks");
-    property <bool> stacked: State.busy || root.working || State.restore-retry || State.maps-summary != "" || State.maps-find-summary != "" || State.restore-estimate != "" || State.restore-paused || !root.ready;
-    property <float> ratio: State.busy ? State.progress : root.download ? State.maps-download-progress : root.finding ? State.maps-find-progress : State.restoring ? State.restore-progress : root.ready ? 1 : State.restore-progress;
+        : "";
+    property <float> search-share: 0.85;
+    property <float> ratio: State.restore-scanning ? root.search-share + (1 - root.search-share) * State.progress
+        : State.busy ? State.progress
+        : root.download ? State.maps-download-progress
+        : root.finding ? State.maps-find-progress
+        : State.restore-local-check ? State.restore-progress
+        : State.restore-progress * root.search-share;
     height: 92px;
     background: T.card;
     border-radius: 13px;
@@ -441,24 +548,6 @@ component RestoreBar inherits Rectangle {
         padding-bottom: 16px;
         spacing: 18px;
         VerticalLayout {
-            width: 238px;
-            alignment: space-between;
-            Text {
-                height: 20px;
-                text: "Search for";
-                color: #ffffff;
-                font-size: T.text-title;
-                font-weight: 600;
-            }
-            HorizontalLayout {
-                height: 24px;
-                spacing: 12px;
-                SearchMode { width: 126px; label: "Scores & maps"; }
-                SearchMode { width: 100px; label: "Maps only"; maps-only: true; }
-            }
-        }
-        Rectangle { width: 1px; background: T.togb; }
-        VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             spacing: 4px;
@@ -466,48 +555,47 @@ component RestoreBar inherits Rectangle {
                 vertical-stretch: 1;
                 spacing: 8px;
                 VerticalLayout {
-                    alignment: start;
-                    Rectangle { height: 3px; }
+                    alignment: center;
                     Image {
                         width: 15px;
                         height: 15px;
                         image-fit: contain;
-                        source: root.download ? @image-url("../assets/i-cloud-down.svg") : root.waiting ? @image-url("../assets/i-clock.svg") : root.working ? @image-url("../assets/i-history.svg") : State.restore-retry ? @image-url("../assets/i-circle-info.svg") : root.ready || State.maps-restart ? @image-url("../assets/i-check.svg") : State.restore-paused ? @image-url("../assets/i-pause.svg") : @image-url("../assets/i-search.svg");
-                        colorize: root.waiting || State.restore-retry || (State.restore-paused && !root.working) ? T.warn : !root.working && (root.ready || State.maps-restart) ? T.up : T.acc;
+                        source: root.download ? @image-url("../assets/i-cloud-down.svg") : root.waiting ? @image-url("../assets/i-clock.svg") : root.working ? @image-url("../assets/i-history.svg") : root.failed ? @image-url("../assets/i-circle-info.svg") : root.ready || State.maps-restart ? @image-url("../assets/i-check.svg") : State.restore-paused ? @image-url("../assets/i-pause.svg") : @image-url("../assets/i-search.svg");
+                        colorize: root.waiting || root.failed || (State.restore-paused && !root.working) ? T.warn : !root.working && (root.ready || State.maps-restart) ? T.up : T.acc;
                     }
                 }
-                if root.stacked: Text {
+                VerticalLayout {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    text: root.title + (root.detail == "" ? "" : "\n" + root.detail);
-                    color: T.lbl;
-                    font-size: T.text-meta;
-                    font-weight: 500;
-                    wrap: word-wrap;
-                    vertical-alignment: top;
-                    overflow: elide;
-                    height: 46px;
-                }
-                if !root.stacked: Text {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    text: root.title;
-                    color: #ffffff;
-                    font-size: T.text-title;
-                    font-weight: 600;
-                    vertical-alignment: top;
-                    overflow: elide;
-                }
-                if !root.stacked: Text {
-                    text: root.detail;
-                    color: T.k2;
-                    font-size: T.text-meta;
-                    vertical-alignment: top;
+                    spacing: 3px;
+                    alignment: center;
+                    Text {
+                        text: root.title;
+                        color: #ffffff;
+                        font-size: T.text-title;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    if root.detail != "": Text {
+                        text: root.detail;
+                        color: T.k2;
+                        font-size: T.text-meta;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
                 }
             }
-            RestoreMeter {
+            if root.working || State.restore-paused: RestoreMeter {
                 progress: root.ratio;
                 waiting: root.waiting;
+            }
+        }
+        if !State.restore-opening && (!State.busy || root.compact || State.restore-scanning): VerticalLayout {
+            alignment: center;
+            RestoreAction {
+                width: 156px;
+                height: 38px;
+                text-size: T.text-body;
             }
         }
     }
@@ -662,7 +750,7 @@ component MissingMaps inherits VerticalLayout {
         Text {
             horizontal-stretch: 1;
             min-width: 0px;
-            text: !root.can-install ? (State.client == 2 ? "Choose your osu!lazer folder." : "Choose the osu!stable folder to install sets.") : State.offline-preview ? "Offline preview · Downloads disabled" : "";
+            text: !root.can-install ? (State.client == 2 ? "Choose your osu!lazer folder." : "Choose the osu!stable folder to install sets.") : State.maps-picked > 0 ? State.maps-picked + " selected" : State.offline-preview ? "Offline preview · Downloads disabled" : "";
             color: T.k;
             font-size: T.text-meta;
             vertical-alignment: center;
@@ -707,9 +795,9 @@ component RestoreHeader inherits HorizontalLayout {
         clicked => { State.restore-help = true; }
     }
     Rectangle { horizontal-stretch: 1; }
-    if State.restore-search && State.restore-scores-open: RestoreSearch { query <=> State.restore-query; }
-    if State.restore-search && !State.restore-scores-open: RestoreSearch { query <=> State.restore-map-query; }
-    IconButton {
+    if State.restore-search && !State.restore-options && State.restore-scores-open: RestoreSearch { query <=> State.restore-query; }
+    if State.restore-search && !State.restore-options && !State.restore-scores-open: RestoreSearch { query <=> State.restore-map-query; }
+    if !State.restore-options && State.restored: IconButton {
         width: 36px;
         height: 36px;
         icon: State.restore-search ? @image-url("../assets/i-xmark.svg") : @image-url("../assets/i-search.svg");
@@ -719,7 +807,7 @@ component RestoreHeader inherits HorizontalLayout {
             else { State.restore-search = true; }
         }
     }
-    if !State.restore-search && State.restored && State.maps-left > 0: SecondaryButton {
+    if !State.restore-options && !State.restore-search && State.restored && State.maps-left > 0: SecondaryButton {
         text: "Local maps";
         width: 108px;
         height: 36px;
@@ -729,7 +817,7 @@ component RestoreHeader inherits HorizontalLayout {
         enabled: !State.maps-busy && !State.busy;
         clicked => { State.find-sets(); }
     }
-    if !root.show-back || (!State.restore-search && State.maps-left == 0): SecondaryButton {
+    if !State.restore-options && State.restore-saved && (!root.show-back || (!State.restore-search && State.maps-left == 0)): SecondaryButton {
         width: 146px;
         height: 36px;
         text-size: T.text-body;
@@ -739,7 +827,7 @@ component RestoreHeader inherits HorizontalLayout {
         enabled: State.restore-saved && !State.busy && !State.maps-busy;
         clicked => { State.restore(true); }
     }
-    if root.show-back && (State.restore-search || State.maps-left > 0): IconButton {
+    if !State.restore-options && State.restore-saved && root.show-back && (State.restore-search || State.maps-left > 0): IconButton {
         width: 36px;
         height: 36px;
         icon: @image-url("../assets/i-folder.svg");
@@ -747,47 +835,71 @@ component RestoreHeader inherits HorizontalLayout {
         enabled: State.restore-saved && !State.busy && !State.maps-busy;
         clicked => { State.restore(true); }
     }
-    if root.show-back: RestoreAction {
-        width: 178px;
-        height: 36px;
-        text-size: T.text-body;
-    }
 }
 
 component RestoreResults inherits VerticalLayout {
     property <bool> saved: State.restore-saved && !State.restored;
+    property <bool> actions: State.restore-scores-open && State.restored && State.restore-score-count != "" && State.restore-score-count != "0";
+    property <string> client-name: State.client == 2 ? "osu!lazer" : "osu!stable";
     property <string> score-count: State.restore-score-count != "" ? State.restore-score-count : State.restored-plays.length > 0 ? State.restored-plays.length + "" : "–";
     property <string> set-count: root.saved ? "–" : State.tile-maps != "" ? State.tile-maps : State.maps-count > 0 ? State.maps-count + "" : "–";
     spacing: 9px;
     HorizontalLayout {
         height: 40px;
         spacing: 6px;
-        Segments {
+        if State.restore-maps-only && !State.restore-scores-open && State.restored-plays.length == 0: Text {
+            text: "Missing maps   " + root.set-count;
+            vertical-alignment: center;
+            color: #ffffff;
+            font-weight: 600;
+            font-size: T.text-heading;
+        }
+        if !State.restore-maps-only || State.restore-scores-open || State.restored-plays.length > 0: Segments {
             options: ["Missing scores   " + root.score-count, "Missing maps   " + root.set-count];
             group: "Restore results";
             current: State.restore-scores-open ? 0 : 1;
             picked(index) => { State.restore-tab(index == 0); }
         }
         Rectangle { horizontal-stretch: 1; }
-        if State.restore-scores-open && State.restored && State.restore-score-count != "": PrimaryButton {
-            width: 176px;
+        if root.actions: PrimaryButton {
+            width: 207px;
             height: 38px;
             text-size: T.text-body;
             icon: @image-url("../assets/i-cloud-down.svg");
-            text: "Import scores";
+            text: State.client == 3 ? "Choose game client" : "Add scores to " + root.client-name;
             tip: "Review compatible scores before adding them to the game";
-            enabled: !State.maps-busy && !State.busy && !root.saved && State.restore-score-count != "0";
+            enabled: !State.maps-busy && !State.busy && !root.saved && (State.client == 3 || State.can-import);
             clicked => { State.import-confirm = true; }
         }
         if !State.restore-scores-open: PrimaryButton {
-            width: 176px;
+            width: 207px;
             height: 38px;
             text-size: T.text-body;
             icon: @image-url("../assets/i-cloud-down.svg");
-            text: State.maps-picked > 0 && !root.saved ? State.maps-button : "Download";
+            text: "Install maps in " + root.client-name;
             tip: State.maps-picked > 0 ? "Review selected sets before downloading" : "Select sets below";
             enabled: !root.saved && State.can-install-maps && State.maps-picked > 0 && !State.maps-busy && !State.busy;
             clicked => { State.request-download(); }
+        }
+    }
+    if root.actions: HorizontalLayout {
+        height: 26px;
+        spacing: 10px;
+        alignment: start;
+        Text {
+            text: State.client == 3 ? "Choose one game client to add scores."
+                : State.import-count > 0 ? State.import-count + (State.import-count == 1 ? " compatible score" : " compatible scores") + " · No playable replays"
+                : State.maps-count > 0 ? "Install matching maps first." : "No compatible classic scores for installed maps.";
+            vertical-alignment: center;
+            color: T.k2;
+            font-size: T.text-body;
+        }
+        if State.client != 3 && State.import-count == 0 && State.maps-count > 0: SecondaryButton {
+            text: "Show missing maps";
+            height: 26px;
+            width: 148px;
+            text-size: T.text-meta;
+            clicked => { State.restore-tab(false); }
         }
     }
     Rectangle {
@@ -862,8 +974,35 @@ export component MapsPanel inherits Rectangle {
             vertical-stretch: 1;
             spacing: 16px;
             RestoreHeader { show-back: root.show-back; }
-            RestoreBar { }
-            RestoreResults { vertical-stretch: 1; }
+            if State.restore-options: RestoreChoices { }
+            if !State.restore-options: RestoreBar { compact: root.show-back; }
+            if State.restore-options && (State.restore-configuring || State.maps-count == 0): VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 14px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        width: 42px;
+                        height: 42px;
+                        image-fit: contain;
+                        colorize: T.acc;
+                        source: State.restore-choice-maps ? @image-url("../assets/i-folder.svg") : @image-url("../assets/i-cloud-down.svg");
+                    }
+                }
+                EmptyState {
+                    title: State.restore-choice-maps ? "Find missing maps" : "Find missing scores and maps";
+                    text: (State.restore-choice-maps ? "The app skips score lookups.\n" : "") + (State.offline-preview ? "The preview runs a local scan after the search.\nIt cannot publish results or change your game." : "After the search, osu!Scans runs a regular scan and publishes it.\nYou decide what to install in the game.");
+                    action: State.restore-configuring ? "Back to results" : "";
+                    act => { State.restore-configuring = false; }
+                }
+            }
+            if State.restoring && !State.restored && !State.restore-saved && State.maps-count == 0: EmptyState {
+                vertical-stretch: 1;
+                title: State.restore-reviewing ? "Checking your game folder" : "Searching your osu! history";
+                text: State.restore-reviewing ? "" : "You can pause the search and return later.";
+            }
+            if (!State.restore-options || (!State.restore-configuring && State.maps-count > 0)) && (!State.restoring || State.restored || State.restore-saved || State.maps-count > 0): RestoreResults { vertical-stretch: 1; }
         }
         if !State.has-results && !State.logged-in: EmptyState {
             vertical-stretch: 1;

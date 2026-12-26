@@ -50,6 +50,7 @@ pub fn bind(window: &MainWindow) {
     let remembered = fullscreen.clone();
     state.on_see_full_results(move || {
         if let Some(window) = weak.upgrade() {
+            window.global::<State>().set_milestones_first(false);
             remembered.borrow_mut().enter(window.window());
             window.global::<State>().invoke_results_opening();
             window.global::<State>().set_show_results(true);
@@ -84,8 +85,14 @@ pub fn bind(window: &MainWindow) {
     state.on_back(move || {
         if let Some(window) = weak.upgrade() {
             let state = window.global::<State>();
+            let leaving_restore = state.get_feature() == 3;
             state.set_show_results(false);
-            state.set_feature(1);
+            state.set_milestones_first(leaving_restore && !window.get_two_columns());
+            state.set_feature(if leaving_restore && window.get_two_columns() {
+                2
+            } else {
+                1
+            });
             leaving.borrow_mut().leave(window.window());
         }
     });
@@ -133,9 +140,28 @@ mod tests {
         state.invoke_back();
         assert_eq!(state.get_feature(), 1);
         assert!(state.get_restore_scores_open());
+        assert!(!state.get_show_results());
         state.set_feature(2);
         state.invoke_back();
         assert_eq!(state.get_feature(), 1);
+    }
+
+    #[test]
+    fn expanding_after_back_from_restore_never_opens_lost_scores() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        window.show().unwrap();
+        bind(&window);
+        window.window().set_size(LogicalSize::new(700.0, 800.0));
+        slint::platform::update_timers_and_animations();
+        let state = window.global::<State>();
+        state.set_feature(3);
+        state.invoke_back();
+        assert_eq!(state.get_feature(), 1);
+        assert!(!state.get_show_results());
+        window.window().set_size(LogicalSize::new(1600.0, 900.0));
+        slint::platform::update_timers_and_animations();
+        assert_eq!(state.get_feature(), 2);
     }
 
     #[test]

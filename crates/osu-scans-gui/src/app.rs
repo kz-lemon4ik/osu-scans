@@ -136,7 +136,6 @@ struct Session {
     sheets: RefCell<Vec<crate::milestones_panel::Sheet>>,
     timeline: RefCell<Option<osu_scans_app::timeline::SavedTimeline>>,
     restored_scores: RefCell<Rc<crate::restore::SavedRows>>,
-    after_restore: Cell<bool>,
     imports: RefCell<Vec<osu_scans_app::import::Candidate>>,
     restored_history: RefCell<Option<osu_scans_app::timeline::SavedTimeline>>,
     visible_sets: Cell<(usize, usize)>,
@@ -520,7 +519,6 @@ impl Session {
             sheets: RefCell::new(Vec::new()),
             timeline: RefCell::new(None),
             restored_scores: RefCell::default(),
-            after_restore: Cell::new(false),
             imports: RefCell::default(),
             restored_history: RefCell::new(None),
             visible_sets: Cell::new((0, 0)),
@@ -1544,7 +1542,8 @@ impl Session {
         self.show_picks();
         state.set_has_results(true);
         self.show_history(scan);
-        if !self.after_restore.get() {
+        if !state.get_restore_scanning() {
+            state.invoke_clear_restore_scan();
             self.show_maps(scan);
             if let Some(history) = scan.restored_timeline.as_ref() {
                 self.restored_history.replace(Some(history.clone()));
@@ -2409,6 +2408,10 @@ impl Session {
         state.set_restored_plays(ModelRc::default());
         state.set_maps_confirm(false);
         state.set_restore_maps_only(false);
+        state.set_restore_configuring(false);
+        state.set_restore_choice_maps(false);
+        state.set_restore_added(0);
+        state.invoke_clear_restore_scan();
         state.set_restore_progress(0.0);
         state.set_restore_scores_open(true);
         state.set_restore_search(false);
@@ -2663,6 +2666,10 @@ impl Session {
         let owner = login.osu_id;
         self.stop_restore.store(false, Ordering::Relaxed);
         state.set_restore_snapshot("".into());
+        state.set_maps_summary("".into());
+        state.set_maps_find_summary("".into());
+        state.set_maps_restart(false);
+        state.invoke_clear_restore_scan();
         let task = self.restore_task(
             login,
             if local {
@@ -2687,6 +2694,7 @@ impl Session {
         state.set_restore_progress(if local { 0.0 } else { -1.0 });
         state.set_restore_wait(0);
         state.set_restore_reviewing(local);
+        state.set_restore_local_check(local);
         state.set_restoring(true);
         state.set_maps_busy(true);
         state.set_restore_status(
@@ -2741,6 +2749,7 @@ impl Session {
                 state.set_maps_busy(false);
                 state.set_restoring(false);
                 state.set_restore_reviewing(false);
+                state.set_restore_local_check(false);
                 state.set_restore_wait(0);
                 if app.epoch.get() != epoch {
                     return;
@@ -2778,12 +2787,14 @@ impl Session {
                 osu_scans_app::restore::Progress::Scores { done: 1.., .. }
             );
         let follow = view.run_scan
+            && !local
+            && view.snapshot.is_none()
             && !self.stop_restore.load(Ordering::Relaxed)
-            && !state.get_offline_preview()
             && self
                 .sending_login()
                 .is_some_and(|login| login.osu_id == owner);
         let include_history = !state.get_restore_maps_only() && view.review.added > 0;
+        state.set_restore_added(view.review.added as i32);
         state.set_import_count(view.review.imports.len() as i32);
         self.imports.replace(view.review.imports);
         self.show_saved_scores(view.rows);
@@ -2871,6 +2882,9 @@ impl Session {
         drop(model);
         if follow {
             self.start_with_restore(Some((owner, include_history)));
+            if !state.get_restore_scanning() {
+                state.set_restore_scan_result("Scan could not start".into());
+            }
         }
     }
 
@@ -4321,6 +4335,7 @@ impl Session {
         self.player.set(Some(profile.player_id));
         self.name_scan_player();
         let state = self.window.global::<State>();
+        state.set_restore_long(profile.played_maps.is_some_and(crate::restore::long_search));
         state.set_restore_maps_time(
             profile
                 .played_maps
@@ -4508,7 +4523,6 @@ impl Session {
             if self
                 .sending_login()
                 .is_none_or(|login| login.osu_id != owner)
-                || self.window.global::<State>().get_offline_preview()
             {
                 return;
             }
@@ -4520,7 +4534,9 @@ impl Session {
                     .map(|history| (owner, history));
             }
         }
-        self.after_restore.set(restored.is_some());
+        self.window
+            .global::<State>()
+            .set_restore_scanning(restored.is_some());
         self.begin_scan();
         let sink = self.sink();
         let queue = self.sink();
@@ -4613,6 +4629,7 @@ impl Session {
 
     fn begin_scan(&self) {
         self.dismiss_report();
+        self.window.global::<State>().invoke_clear_restore_scan();
         *self.cancel.borrow_mut() = Arc::new(AtomicBool::new(false));
         self.scan.borrow_mut().start(false);
         self.opens_milestones.set(!self.window.get_two_columns());
@@ -4719,6 +4736,37 @@ impl Session {
         }
     }
 
+    fn finish_restore_scan(&self, issue: Option<&str>) -> bool {
+        let state = self.window.global::<State>();
+        if !state.get_restore_scanning() {
+            return false;
+        }
+        state.set_restore_scanning(false);
+        self.opens_milestones.set(false);
+        if let Some(reason) = issue {
+            state.set_restore_scan_result(reason.into());
+            return true;
+        }
+        let empty = state.get_tile_gone() == "no replays";
+        state.set_restore_scan_done(true);
+        state.set_restore_scan_result(
+            if empty {
+                "Scan complete · No local replays"
+            } else {
+                "Scan complete"
+            }
+            .into(),
+        );
+        state.set_new_milestones(
+            state.get_history_ready()
+                || state.get_restored_history_available()
+                || state.get_profile_ready(),
+        );
+        state.set_new_unranked(state.get_has_extras());
+        state.set_new_lost(self.counts.get().0 > 0);
+        true
+    }
+
     fn handle(self: &Rc<Self>, message: Message) {
         match message {
             Message::Event(event) => {
@@ -4767,15 +4815,13 @@ impl Session {
                 self.scan
                     .borrow_mut()
                     .finish(total, ranked, images, reason.as_deref());
-                if !self.after_restore.replace(false) {
+                if !self.finish_restore_scan(None) {
                     self.open_milestones_after_scan();
-                } else {
-                    self.opens_milestones.set(false);
                 }
                 self.publish_after_scan();
             }
             Message::Failed(error) => {
-                self.after_restore.set(false);
+                self.finish_restore_scan(Some("Scan failed"));
                 self.refreshing.set(false);
                 self.window.global::<State>().set_history_busy(false);
                 self.scan.borrow_mut().fail(&error, clock_now());
@@ -4787,7 +4833,7 @@ impl Session {
                 );
             }
             Message::Cancelled => {
-                self.after_restore.set(false);
+                self.finish_restore_scan(Some("Scan cancelled"));
                 self.refreshing.set(false);
                 self.window.global::<State>().set_history_busy(false);
                 self.scan.borrow_mut().cancelled();
@@ -4795,7 +4841,7 @@ impl Session {
                 self.log(&said);
             }
             Message::LoginExpired => {
-                self.after_restore.set(false);
+                self.finish_restore_scan(Some("Sign in again"));
                 self.refreshing.set(false);
                 self.scan.borrow_mut().expired(clock_now());
                 self.login_expired();
@@ -10511,6 +10557,44 @@ mod tests {
             .unwrap()
             .text
             .to_string()
+    }
+
+    #[test]
+    fn a_follow_up_scan_keeps_restore_open_and_publishes_only_online() {
+        let (window, session, root) = keyless(1600.0);
+        let state = window.global::<State>();
+        let received = record_calls(&session);
+        state.set_feature(3);
+        state.set_restored(true);
+        state.set_restore_scan_done(false);
+        state.set_restore_scanning(true);
+        state.set_restore_complete(true);
+        state.set_restore_added(7);
+        begin(&session);
+        finished_scan(&session, root.path(), 110.8);
+        assert!(state.get_restored());
+        assert!(!state.get_restore_scanning());
+        assert!(state.get_restore_scan_done());
+        assert_eq!(state.get_feature(), 3);
+        assert_eq!(state.get_restore_added(), 7);
+        assert_eq!(calls(&received, 1), ["tok submit the shown scan"]);
+    }
+
+    #[test]
+    fn a_cancelled_follow_up_does_not_report_completion_or_publish() {
+        let (window, session, _root) = keyless(650.0);
+        let state = window.global::<State>();
+        let received = record_calls(&session);
+        state.set_feature(3);
+        state.set_restored(true);
+        state.set_restore_scanning(true);
+        begin(&session);
+        session.handle(Message::Cancelled);
+        assert_eq!(state.get_feature(), 3);
+        assert_eq!(state.get_restore_scan_result(), "Scan cancelled");
+        assert!(!state.get_restore_scan_done());
+        assert!(!state.get_restore_scanning());
+        assert!(calls(&received, 0).is_empty());
     }
 
     #[test]

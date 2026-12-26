@@ -270,7 +270,9 @@ export global State {
     in-out property <string> restore-estimate;
     in-out property <string> restore-maps-time;
     in-out property <string> restore-scores-time;
+    in-out property <bool> restore-long;
     in-out property <bool> restore-reviewing;
+    in-out property <bool> restore-local-check;
     in-out property <int> restore-wait;
     in-out property <float> restore-progress;
     in-out property <bool> restored-history-available;
@@ -320,6 +322,36 @@ export global State {
         State.restore-search = scores ? State.restore-query != "" : State.restore-map-query != "";
     }
     in-out property <bool> restore-maps-only;
+    in-out property <bool> restore-configuring;
+    in-out property <bool> restore-choice-maps;
+    out property <bool> restore-options: State.logged-in && !State.busy && !State.maps-busy && !State.restoring && !State.restore-retry && (State.restore-configuring || (!State.restored && !State.restore-saved));
+    in-out property <bool> restore-scanning;
+    in-out property <bool> restore-scan-done;
+    in-out property <string> restore-scan-result;
+    in-out property <int> restore-added;
+    in-out property <bool> new-milestones;
+    in-out property <bool> new-unranked;
+    in-out property <bool> new-lost;
+    public function clear-restore-scan() {
+        State.restore-scan-done = false;
+        State.restore-scan-result = "";
+        State.new-milestones = false;
+        State.new-unranked = false;
+        State.new-lost = false;
+    }
+    public function configure-restore() {
+        State.close-restore-search();
+        State.restore-choice-maps = State.restore-maps-only;
+        State.restore-configuring = true;
+    }
+    public function start-restore() {
+        if (State.restore-options) {
+            State.restore-maps-only = State.restore-choice-maps;
+            State.restore-tab(!State.restore-maps-only);
+            State.restore-configuring = false;
+            State.restore(false);
+        }
+    }
     in-out property <bool> maps-confirm;
     out property <bool> can-install-maps: State.client == 2 ? State.lazer-dir != "" : State.osu-dir != "";
     in-out property <bool> import-confirm;
@@ -382,7 +414,8 @@ export global State {
     out property <string> restore-action: State.restore-saved && !State.restored ? "View saved scores" : "Open Restore";
     public function open-restore() {
         State.maps-opened();
-        State.restore-tab(true);
+        State.show-results = false;
+        State.restore-tab(!State.restore-maps-only);
         State.feature = 3;
     }
     in-out property <bool> logging-in;
